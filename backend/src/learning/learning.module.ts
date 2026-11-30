@@ -10,9 +10,10 @@
  * part of the application (they are, in AppModule). File storage and signed links come
  * from the shared PlatformModule (src/platform), which is global.
  *
- * It uses AchievementsModule to record activity and award badges.
- * ProgressStateService, SubmissionFilesService and the published-course reader are exported
- * because the grading module uses them too.
+ * It uses AchievementsModule to record activity and award badges. It also completes a
+ * student's enrollment when she finishes the whole course (EnrollmentCompletionService).
+ * ProgressStateService, SubmissionFilesService, EnrollmentCompletionService and the
+ * published-course reader are exported because the grading module uses them too.
  */
 import { Module } from '@nestjs/common';
 
@@ -23,6 +24,7 @@ import { AssignmentsController } from './assignments.controller';
 import { AssignmentsService } from './assignments.service';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
+import { EnrollmentCompletionService } from './enrollment-completion.service';
 import { EnrollmentUnlockController } from './enrollment-unlock.controller';
 import { LearningAccessService } from './learning-access.service';
 import { LearningController } from './learning.controller';
@@ -43,10 +45,11 @@ import { WeekUnlockService } from './week-unlock.service';
     AssignmentContextService,
     AssignmentsService,
     DashboardService,
+    EnrollmentCompletionService,
     SubmissionFilesService,
     SubmissionsService,
     WeekUnlockService,
   ],
-  exports: [PublishedCourseModule, ProgressStateService, SubmissionFilesService],
+  exports: [PublishedCourseModule, ProgressStateService, SubmissionFilesService, EnrollmentCompletionService],
 })
 export class LearningModule {}

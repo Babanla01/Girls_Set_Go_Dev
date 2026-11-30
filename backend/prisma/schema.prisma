@@ -111,6 +111,7 @@ enum ActivityType {
   SUBMISSION_SENT
   REVIEW_RECEIVED
   BADGE_EARNED
+  COURSE_COMPLETED
 }
 
 /// The six badges a student can earn.

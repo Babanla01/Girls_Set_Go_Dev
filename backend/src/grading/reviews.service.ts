@@ -22,6 +22,8 @@
  *          - The student gets an EMAIL (queued in the same transaction, so it is never lost or sent
  *            for something that was rolled back) when the review is first saved and when an edit
  *            changes the outcome. It never contains the feedback or the scores (see review-email.ts).
+ *          - Marking the final week's assignment Completed (with every lesson done) completes the
+ *            student's whole course (see enrollment-completion.service.ts).
  *
  * Who: admins, and the instructors of that student's cohort (checked on every request).
  */
@@ -38,6 +40,7 @@ import type { Env } from '../config/env.validation';
 import { PrismaService } from '../prisma/prisma.service';
 import { phaseAt, scheduleFor } from '../learning/assignment-rules';
 import type { WeekProgress } from '../learning/learning-rules';
+import { EnrollmentCompletionService } from '../learning/enrollment-completion.service';
 import { ProgressStateService } from '../learning/progress-state.service';
 import { PublishedCourseService } from '../learning/published-course.service';
 import { SubmissionFilesService } from '../learning/submission-files.service';
@@ -70,6 +73,7 @@ export class ReviewsService {
     private readonly config: ConfigService<Env, true>,
     private readonly activity: ActivityService,
     private readonly badges: BadgesService,
+    private readonly completion: EnrollmentCompletionService,
   ) {}
 
   // ------------------------------------------------------------------ detail
@@ -327,12 +331,16 @@ export class ReviewsService {
     // A review can unlock "Halfway there" and "Showcase ready". This never affects the review itself.
     await this.badges.syncQuietly(enrollment.id, ['HALFWAY_THERE', 'SHOWCASE_READY']);
 
+    // Marking the capstone Completed can finish the whole course. This never affects the review itself.
+    const courseCompleted = await this.completion.checkQuietly(enrollment.id, 'review');
+
     // Development only: print the email's link in the terminal (never in production).
     if (saved.email) this.outbox.previewInDevelopment(saved.email);
 
     return {
       edited: saved.edited,
       emailQueued: saved.email !== null,
+      courseCompleted,
       review: this.reviewView(saved.review, user.fullName, user, new Date()),
       submission: { id: submissionId, reference: saved.updated.reference, status: saved.updated.status, revisionOpenUntil: saved.updated.revisionOpenUntil },
       openedWeeks: saved.opened.map((week) => ({ id: week.id, position: week.position, title: week.title })),

@@ -16,6 +16,9 @@
  *  - A WEEK STAYS OPEN once it has opened: when the student finishes a week's last
  *    lesson, the opening of the next week is recorded, so adding lessons to the course
  *    later can never lock her out again.
+ *  - WHEN THE LAST LESSON IS DONE and the capstone was already marked Completed, the whole
+ *    enrollment becomes Completed (see enrollment-completion.service.ts).
+ *  - "Weeks completed" counts a week only when its lessons are done AND its assignment was reviewed.
  *  - Progress belongs to the ENROLLMENT and points at lesson ids of the published
  *    version (no links to draft rows), so editing, restoring or discarding the draft
  *    can never delete it.
@@ -30,6 +33,8 @@ import { formatCalendarDate } from '../catalog/catalog.util';
 import type { Snapshot } from '../course-content/snapshot';
 import type { DbClient } from '../common/types/db-client';
 import { PrismaService } from '../prisma/prisma.service';
+import { weeksCompleted } from './dashboard-rules';
+import { EnrollmentCompletionService } from './enrollment-completion.service';
 import type { VideoPositionDto } from './dto/video-position.dto';
 import { LearningAccessService, LearningContext } from './learning-access.service';
 import {
@@ -57,6 +62,7 @@ export class LearningService {
     private readonly progress: ProgressStateService,
     private readonly activity: ActivityService,
     private readonly badges: BadgesService,
+    private readonly completion: EnrollmentCompletionService,
   ) {}
 
   // ---------------------------------------------------------------- overview
@@ -79,14 +85,16 @@ export class LearningService {
 
     const { context } = access;
     const snapshot = await this.published.get(context.contentId, context.version);
-    const weeks = await this.weeksFor(this.prisma, context, snapshot);
+    const learnerState = await this.progress.load(this.prisma, context.enrollmentId, snapshot);
+    const weeks = this.progress.evaluate(snapshot, learnerState, context.readOnly);
 
     return {
       state: context.readOnly ? ('COMPLETED' as const) : ('LEARNING' as const),
       readOnly: context.readOnly,
       cohort: { id: context.cohort.id, name: context.cohort.name },
       version: context.version,
-      progress: summarizeProgress(weeks),
+      // Weeks completed counts only the weeks whose assignment was reviewed too.
+      progress: { ...summarizeProgress(weeks), weeksCompleted: weeksCompleted(snapshot, weeks, learnerState.graded) },
       nextLesson: findNextLesson(weeks),
       weeks: weeks.map((week) => ({
         id: week.id,
@@ -204,7 +212,7 @@ export class LearningService {
         });
       }
 
-      const progress = summarizeProgress(after);
+      const progress = { ...summarizeProgress(after), weeksCompleted: weeksCompleted(snapshot, after, state.graded) };
       const weekAfter = locateLesson(after, lessonId)?.week;
 
       return {
@@ -219,7 +227,10 @@ export class LearningService {
 
     // Finishing a lesson can earn "Halfway there". This never affects the lesson itself.
     await this.badges.syncQuietly(context.enrollmentId, ['HALFWAY_THERE']);
-    return result;
+
+    // Finishing the last lesson can complete the whole course (when the capstone is already marked Completed).
+    const enrollmentCompleted = await this.completion.checkQuietly(context.enrollmentId, 'lesson');
+    return { ...result, enrollmentCompleted };
   }
 
   // ---------------------------------------------------------- video position

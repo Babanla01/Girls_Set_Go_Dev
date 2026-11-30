@@ -21,6 +21,7 @@
  *     something broken).
  */
 import { RESET_LINK_TTL_MS, VERIFY_LINK_TTL_MS } from '../../auth/auth.constants';
+import { WEB_EMAIL_BUILDERS } from '../../web/email/web-email.templates';
 
 export interface RenderedEmail {
   subject: string;
@@ -225,6 +226,9 @@ const BUILDERS: Record<string, (payload: Payload) => Content | null> = {
       footer: `This link works once and expires in ${plural(days, 'day')}.`,
     };
   },
+
+  // --- website emails (forms, notify-me): their wording lives in src/web/email/web-email.templates.ts ---
+  ...WEB_EMAIL_BUILDERS,
 };
 
 function build(content: Content): RenderedEmail {

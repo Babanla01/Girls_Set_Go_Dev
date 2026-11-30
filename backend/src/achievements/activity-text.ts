@@ -45,6 +45,9 @@ export function describeEvent(type: string, details: unknown): string {
       return badge ? `You earned the \u201c${badge.name}\u201d badge.` : 'You earned a badge.';
     }
 
+    case 'COURSE_COMPLETED':
+      return 'You finished the course. Well done!';
+
     default:
       return 'Something happened in your learning.';
   }
