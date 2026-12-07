@@ -4,7 +4,8 @@
  * Building a course: its master template, each cohort's own copy, the weeks,
  * lessons and blocks inside them (the draft content), publishing them as numbered
  * versions, going back (restore / discard), each week's assignment and live class,
- * and the admin's course catalog.
+ * the admin's course catalog, and pulling an update from the course template into a
+ * cohort's copy (preview, then apply to the draft).
  *
  * It also REGISTERS the ownership rule "who may open / edit a course copy" with
  * the permission framework (deny by default):
@@ -32,10 +33,18 @@ import { CourseRestoreService } from './course-restore.service';
 import { CourseStructureService } from './course-structure.service';
 import { CourseVersionsService } from './course-versions.service';
 import { LessonBlocksService } from './lesson-blocks.service';
+import { TemplateUpdateController } from './template-update.controller';
+import { TemplateUpdateService } from './template-update.service';
 
 @Module({
   imports: [AuthModule],
-  controllers: [CourseContentController, CourseRestoreController, CoursePlanningController, CourseCatalogController],
+  controllers: [
+    CourseContentController,
+    CourseRestoreController,
+    CoursePlanningController,
+    CourseCatalogController,
+    TemplateUpdateController,
+  ],
   providers: [
     ContentEditor,
     CourseContentService,
@@ -45,6 +54,7 @@ import { LessonBlocksService } from './lesson-blocks.service';
     CourseRestoreService,
     CoursePlanningService,
     CourseCatalogService,
+    TemplateUpdateService,
   ],
   exports: [ContentEditor, CourseVersionsService],
 })
