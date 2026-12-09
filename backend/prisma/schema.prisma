@@ -271,6 +271,44 @@ enum FormNotifyMeStatus {
   UNSUBSCRIBED
 }
 
+/// (WEB) DRAFT = being prepared, invisible; ACTIVE = on sale; ARCHIVED = withdrawn (order history is kept).
+enum ShopProductStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+/// (WEB) PHYSICAL = something we ship or hand over; SPONSOR = "sponsor a kit": paid for, never shipped, no stock.
+enum ShopProductKind {
+  PHYSICAL
+  SPONSOR
+}
+
+/// (WEB) The age group a product suits (a filter on the shop page).
+enum ShopAgeGuidance {
+  AGE_8_11
+  AGE_12_14
+  AGE_15_18
+  ADULTS
+}
+
+/// (WEB) How much experience a product assumes (a filter on the shop page).
+enum ShopSkillLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+/// (WEB) Why a product's stock changed. INITIAL, RESTOCK and RETURN add units; SALE removes them;
+/// ADJUSTMENT is a correction (a reason is required).
+enum ShopStockMovementType {
+  INITIAL
+  RESTOCK
+  ADJUSTMENT
+  SALE
+  RETURN
+}
+
 // -------------------------------------------------------------------- models
 
 /// Every person who can sign in: students, instructors and admins.
@@ -329,6 +367,7 @@ model User {
   platformNotifications       PlatformNotification[]  @relation("PlatformNotificationRecipient")
   annAnnouncementsAuthored    AnnAnnouncement[]       @relation("AnnAnnouncementAuthor")
   formSubmissionsHandled      FormSubmission[]        @relation("FormSubmissionHandledBy")
+  shopStockMovementsMade      ShopStockMovement[]     @relation("ShopStockMovementActor")
   // --- end relations: WEB ---
 
   @@index([role, status])
@@ -1149,6 +1188,8 @@ model CmsMediaAsset {
   /// Videos that use this picture as their thumbnail, and banner slides that show it.
   videoThumbnails CmsVideo[]
   bannerSlides    CmsBannerSlide[]
+  /// Shop products that show this picture.
+  shopProductImages ShopProductImage[]
 
   @@index([folder, createdAt])
   @@map("cms_media_assets")
@@ -1471,4 +1512,155 @@ model FormNotifyMeSignup {
 
   @@index([status])
   @@map("form_notify_me_signups")
+}
+
+/// A group of shop products (Course kits, Robotics kits ...). Edited by admins.
+model ShopCategory {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String   @db.VarChar(60)
+  slug         String   @unique @db.VarChar(60)
+  displayOrder Int      @default(0) @map("display_order")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  products ShopProduct[]
+
+  @@map("shop_categories")
+}
+
+/// Something for sale. MONEY IS ALWAYS WHOLE CENTS. Stock changes only through ShopStockMovement
+/// (the database applies each movement to `stockOnHand`); the application never writes the stock
+/// columns directly, except `stockReserved` while someone is paying. `stockAvailable` is kept by
+/// the database (= on hand minus reserved). `linkedTrackId` is a plain id (tracks are archived, never deleted).
+model ShopProduct {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// The address word: /shop/<slug>. Lowercase, unique.
+  slug              String            @unique @db.VarChar(100)
+  /// Always uppercase, unique.
+  sku               String            @unique @db.VarChar(40)
+  name              String            @db.VarChar(120)
+  shortDescription  String            @map("short_description") @db.VarChar(200)
+  description       String            @default("") @db.VarChar(5000)
+  kind              ShopProductKind   @default(PHYSICAL)
+  status            ShopProductStatus @default(DRAFT)
+  categoryId        String            @map("category_id") @db.Uuid
+  linkedTrackId     String?           @map("linked_track_id") @db.Uuid
+  labels            String[]          @default([])
+  ageGuidance       ShopAgeGuidance?  @map("age_guidance")
+  skillLevel        ShopSkillLevel?   @map("skill_level")
+  /// Shows "Free for enrolled learners" (a note only; it changes no price).
+  showEnrolledNote  Boolean           @default(false) @map("show_enrolled_note")
+  priceCents        Int               @map("price_cents")
+  /// The "was" price shown crossed out. Must be higher than the price.
+  compareAtCents    Int?              @map("compare_at_cents")
+  stripeTaxCode     String?           @map("stripe_tax_code") @db.VarChar(40)
+  shipsByPost       Boolean           @default(true) @map("ships_by_post")
+  collectable       Boolean           @default(false)
+  weightGrams       Int?              @map("weight_grams")
+  /// false = unlimited (sponsor-a-kit, gift products): stock is not counted.
+  trackStock        Boolean           @default(true) @map("track_stock")
+  stockOnHand       Int               @default(0) @map("stock_on_hand")
+  /// Units held for people who are paying right now (see the checkout batch).
+  stockReserved     Int               @default(0) @map("stock_reserved")
+  /// Kept by the database: stockOnHand - stockReserved. Never write it.
+  stockAvailable    Int               @default(0) @map("stock_available")
+  /// "Low stock" is shown at or below this many units (empty = the shop's default).
+  lowStockAt        Int?              @map("low_stock_at")
+  allowNotifyMe     Boolean           @default(true) @map("allow_notify_me")
+  boxContents       String[]          @default([]) @map("box_contents")
+  smallPartsWarning Boolean           @default(false) @map("small_parts_warning")
+  safetyText        String            @default("") @map("safety_text") @db.VarChar(600)
+  teachingNotes     String            @default("") @map("teaching_notes") @db.VarChar(1500)
+  isFeatured        Boolean           @default(false) @map("is_featured")
+  displayOrder      Int               @default(0) @map("display_order")
+  /// Lowercase name, SKU, short description and labels, for the shop search box.
+  searchText        String            @default("") @map("search_text")
+  /// Goes up on every change; stops two admins overwriting each other.
+  revision          Int               @default(1)
+  publishedAt       DateTime?         @map("published_at") @db.Timestamptz(3)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  category   ShopCategory        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  images     ShopProductImage[]
+  relatedTo  ShopProductLink[]   @relation("ShopProductLinkFrom")
+  relatedBy  ShopProductLink[]   @relation("ShopProductLinkTo")
+  movements  ShopStockMovement[]
+  alerts     ShopStockAlert[]
+
+  @@index([status, categoryId])
+  @@index([status, isFeatured, displayOrder])
+  @@index([status, priceCents])
+  @@index([linkedTrackId])
+  @@map("shop_products")
+}
+
+/// A product picture (at most 6; position 0 is the main photo). The pictures live in the media library.
+model ShopProductImage {
+  productId String   @map("product_id") @db.Uuid
+  position  Int
+  assetId   String   @map("asset_id") @db.Uuid
+  /// A short label such as "In the box".
+  caption   String   @default("") @db.VarChar(40)
+
+  product ShopProduct   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  asset   CmsMediaAsset @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@id([productId, position])
+  @@index([assetId])
+  @@map("shop_product_images")
+}
+
+/// "Goes well with": a product suggested next to another (the add-ons on a product page).
+model ShopProductLink {
+  productId String @map("product_id") @db.Uuid
+  relatedId String @map("related_id") @db.Uuid
+  position  Int    @default(0)
+
+  product ShopProduct @relation("ShopProductLinkFrom", fields: [productId], references: [id], onDelete: Cascade)
+  related ShopProduct @relation("ShopProductLinkTo", fields: [relatedId], references: [id], onDelete: Cascade)
+
+  @@id([productId, relatedId])
+  @@map("shop_product_links")
+}
+
+/// Every change to a product's stock, forever. APPEND-ONLY (the database refuses to change or delete
+/// a row). Inserting a row ALSO updates the product's balance, inside the database, in the same instant,
+/// so the ledger and the balance can never disagree. `orderId` is a plain id (set by the order batch).
+model ShopStockMovement {
+  id           String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  productId    String                @map("product_id") @db.Uuid
+  type         ShopStockMovementType
+  /// Units added (+) or removed (-). Never zero.
+  delta        Int
+  /// The product's stock on hand right after this movement (filled in by the database).
+  balanceAfter Int                   @default(0) @map("balance_after")
+  reason       String?               @db.VarChar(200)
+  orderId      String?               @map("order_id") @db.Uuid
+  actorId      String?               @map("actor_id") @db.Uuid
+  createdAt    DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  product ShopProduct @relation(fields: [productId], references: [id], onDelete: Restrict)
+  actor   User?       @relation("ShopStockMovementActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([productId, createdAt(sort: Desc)])
+  @@map("shop_stock_movements")
+}
+
+/// "Tell me when it is back": one address waiting for one sold-out product. The email is sent once.
+model ShopStockAlert {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  productId  String    @map("product_id") @db.Uuid
+  /// Always lowercase.
+  email      String    @db.VarChar(254)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Set when the "back in stock" email was queued.
+  notifiedAt DateTime? @map("notified_at") @db.Timestamptz(3)
+
+  product ShopProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, email])
+  @@index([productId, notifiedAt])
+  @@index([email, notifiedAt])
+  @@map("shop_stock_alerts")
 }
