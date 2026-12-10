@@ -17,6 +17,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { buildPage, toSkipTake } from '../../common/pagination/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { ListSubmissionsQuery } from './dto/list-submissions.query';
+import { escapeLike } from '../../common/search/escape-like';
 
 const ENTITY = 'form_submission';
 
@@ -46,9 +47,9 @@ export class AdminFormsService {
       ...(query.search
         ? {
             OR: [
-              { senderName: { contains: query.search, mode: 'insensitive' } },
-              { senderEmail: { contains: query.search.toLowerCase() } },
-              { summary: { contains: query.search, mode: 'insensitive' } },
+              { senderName: { contains: escapeLike(query.search), mode: 'insensitive' } },
+              { senderEmail: { contains: escapeLike(query.search.toLowerCase()) } },
+              { summary: { contains: escapeLike(query.search), mode: 'insensitive' } },
             ],
           }
         : {}),

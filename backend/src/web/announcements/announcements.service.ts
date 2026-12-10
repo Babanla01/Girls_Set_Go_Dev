@@ -31,6 +31,7 @@ import type { AudiencePreviewQuery } from './dto/audience-preview.query';
 import type { CreateAnnouncementDto } from './dto/create-announcement.dto';
 import type { ListAnnouncementsQuery } from './dto/list-announcements.query';
 import type { UpdateAnnouncementDto } from './dto/update-announcement.dto';
+import { escapeLike } from '../../common/search/escape-like';
 
 const ENTITY = 'announcement';
 const HTML_START = /<\s*[a-zA-Z/!?]/;
@@ -132,7 +133,7 @@ export class AnnouncementsService {
         ...(query.status ? [{ status: query.status }] : []),
         ...(query.audienceType ? [{ audienceType: query.audienceType }] : []),
         ...(query.mine ? [{ authorId: user.id }] : []),
-        ...(query.search ? [{ title: { contains: query.search, mode: 'insensitive' as const } }] : []),
+        ...(query.search ? [{ title: { contains: escapeLike(query.search), mode: 'insensitive' as const } }] : []),
       ],
     };
 

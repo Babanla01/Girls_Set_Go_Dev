@@ -30,6 +30,7 @@ import type { NotifyMeDto } from './dto/notify-me.dto';
 import type { NotifyOpeningDto } from './dto/notify-opening.dto';
 import { APPLY_PATH, NOT_SURE_YET, UNSUBSCRIBE_PATH } from './form.constants';
 import { NotifyMeTokenService } from './notify-me-token.service';
+import { escapeLike } from '../../common/search/escape-like';
 
 const ENTITY = 'notify_me';
 const BATCH = 200;
@@ -136,7 +137,7 @@ export class NotifyMeService {
   async list(query: ListSignupsQuery) {
     const where: Prisma.FormNotifyMeSignupWhereInput = {
       ...(query.status ? { status: query.status } : {}),
-      ...(query.search ? { email: { contains: query.search } } : {}),
+      ...(query.search ? { email: { contains: escapeLike(query.search) } } : {}),
     };
     const [total, rows, subscribed, unsubscribed] = await Promise.all([
       this.prisma.formNotifyMeSignup.count({ where }),
