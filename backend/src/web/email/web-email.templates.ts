@@ -7,6 +7,7 @@
  *   form-submission-copy     to the sender: a copy of what she sent + "we reply within 2 business days"
  *   notify-me-confirmation   "You're on the list" with an unsubscribe link
  *   applications-open        "Applications are now open" with an Apply button
+ *   back-in-stock            "<product> is back in stock" with a link to it (sent once)
  *
  * HOW IT FITS: the learning portal's email system (src/common/email/email.templates.ts) owns the
  * layout and the HTML escaping; it merges THESE builders into its own list (one line there). A
@@ -112,6 +113,20 @@ export const WEB_EMAIL_BUILDERS: Record<string, Builder> = {
       paragraphs: ['Good news: applications for Girls Set Go are now open.', ...(start ? [`The next cohort starts on ${start}.`] : [])],
       action: { label: 'Apply now', url: applyUrl },
       footer: `You asked us to tell you when applications open. Unsubscribe any time: ${unsubscribeUrl}`,
+    };
+  },
+
+  'back-in-stock': (p) => {
+    const productName = line(p.productName, 120);
+    const productUrl = url(p.productUrl);
+    if (!productName || !productUrl) return null;
+
+    return {
+      subject: `${productName} is back in stock`,
+      greeting: 'Hello,',
+      paragraphs: [`Good news: ${productName} is back in stock at the Girls Set Go shop.`, 'Stock can go quickly, so we wanted you to hear first.'],
+      action: { label: 'See it in the shop', url: productUrl },
+      footer: 'You asked us to tell you when this was back. This is the only email we will send about it.',
     };
   },
 };
