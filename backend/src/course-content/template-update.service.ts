@@ -13,22 +13,32 @@
  *           the template or her draft changed after the preview, so she never applies something
  *           she has not seen. Afterwards the copy counts as based on the new template version, so
  *           "update available" goes away. The audit entry holds counts only.
+ *           The cohort's OTHER instructors are then told (bell notification "template update
+ *           pulled"): everyone assigned except the person who did it. This never blocks the pull.
+ *           (An admin's push applies updates through here too, but sends its own notification.)
  *
  * Who: the cohort's instructors and admins (the same rule as editing that copy). The template
  * itself has nothing to pull from.
  */
-import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
-import { ContentKind } from '@prisma/client';
+import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import { AccountStatus, ContentKind } from '@prisma/client';
 
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { AuditService } from '../common/audit/audit.service';
 import type { DbClient } from '../common/types/db-client';
+import { NotificationsService } from '../platform/notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ContentEditor } from './content-editor.service';
 import type { ApplyTemplateUpdateDto } from './dto/template-update.dto';
 import { EMPTY_SNAPSHOT, loadDraft, parseSnapshot, Snapshot } from './snapshot';
 import { Choice, mergeTemplate } from './template-merge';
 import { clearDraft, writeSnapshot } from './write-snapshot';
+
+/**
+ * Where an instructor opens a cohort in the portal: <path>/<cohort id>.
+ * There is no front-end yet, so this is the ONE place to change when its real address is known.
+ */
+export const COHORT_PAGE_PATH = '/instructor/cohorts';
 
 interface Loaded {
   contentId: string;
@@ -43,10 +53,13 @@ interface Loaded {
 
 @Injectable()
 export class TemplateUpdateService {
+  private readonly log = new Logger(TemplateUpdateService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly editor: ContentEditor,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ----------------------------------------------------------------- preview
@@ -85,8 +98,12 @@ export class TemplateUpdateService {
 
   // ------------------------------------------------------------------- apply
 
-  async apply(user: AuthenticatedUser, contentId: string, dto: ApplyTemplateUpdateDto) {
-    return this.editor.edit(user, contentId, async (tx) => {
+  /**
+   * `options.notifyInstructors` (default true) tells the cohort's other instructors afterwards. An
+   * admin's push passes false, because it sends its own "template update pushed" notification.
+   */
+  async apply(user: AuthenticatedUser, contentId: string, dto: ApplyTemplateUpdateDto, options: { notifyInstructors?: boolean } = {}) {
+    const result = await this.editor.edit(user, contentId, async (tx) => {
       const loaded = await this.load(tx, contentId);
 
       if (loaded.templateVersion === null) throw new ConflictException('The course template has not been published yet.');
@@ -138,9 +155,38 @@ export class TemplateUpdateService {
 
       return { applied, baseVersion: loaded.templateVersion };
     });
+
+    if (options.notifyInstructors !== false) await this.notifyPulled(user, contentId, dto.templateVersion);
+    return result;
   }
 
   // ----------------------------------------------------------------- helpers
+
+  /** Tells the cohort's other active instructors that an update was pulled. Never blocks the pull. */
+  private async notifyPulled(user: AuthenticatedUser, contentId: string, templateVersion: number): Promise<void> {
+    try {
+      const content = await this.prisma.courseContent.findUnique({
+        where: { id: contentId },
+        select: { cohort: { select: { id: true, name: true, instructors: { select: { instructor: { select: { id: true, status: true } } } } } } },
+      });
+      const cohort = content?.cohort;
+      if (!cohort) return;
+
+      const recipients = cohort.instructors
+        .filter((row) => row.instructor.status === AccountStatus.ACTIVE && row.instructor.id !== user.id)
+        .map((row) => row.instructor.id);
+      if (recipients.length === 0) return;
+
+      await this.notifications.notifyMany(
+        recipients,
+        'template.update_pulled',
+        { cohortName: cohort.name, link: `${COHORT_PAGE_PATH}/${cohort.id}` },
+        { dedupeKey: `template-pulled:${contentId}:${templateVersion}` },
+      );
+    } catch (error) {
+      this.log.warn(`Could not send the "template update pulled" notification for ${contentId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   /** Her copy, the template's latest published version, and the template version her copy was based on. */
   private async load(db: DbClient, contentId: string): Promise<Loaded> {

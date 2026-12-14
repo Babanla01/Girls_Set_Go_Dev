@@ -4,8 +4,9 @@
  * Building a course: its master template, each cohort's own copy, the weeks,
  * lessons and blocks inside them (the draft content), publishing them as numbered
  * versions, going back (restore / discard), each week's assignment and live class,
- * the admin's course catalog, and pulling an update from the course template into a
- * cohort's copy (preview, then apply to the draft).
+ * the admin's course catalog, and keeping cohort copies in step with the course template:
+ * pulling an update into a copy (preview, then apply to the draft), an admin pushing an update
+ * to chosen cohorts, and the list of cohorts with an update waiting.
  *
  * It also REGISTERS the ownership rule "who may open / edit a course copy" with
  * the permission framework (deny by default):
@@ -33,6 +34,10 @@ import { CourseRestoreService } from './course-restore.service';
 import { CourseStructureService } from './course-structure.service';
 import { CourseVersionsService } from './course-versions.service';
 import { LessonBlocksService } from './lesson-blocks.service';
+import { TemplateAvailabilityController } from './template-availability.controller';
+import { TemplateAvailabilityService } from './template-availability.service';
+import { TemplatePushController } from './template-push.controller';
+import { TemplatePushService } from './template-push.service';
 import { TemplateUpdateController } from './template-update.controller';
 import { TemplateUpdateService } from './template-update.service';
 
@@ -44,6 +49,8 @@ import { TemplateUpdateService } from './template-update.service';
     CoursePlanningController,
     CourseCatalogController,
     TemplateUpdateController,
+    TemplatePushController,
+    TemplateAvailabilityController,
   ],
   providers: [
     ContentEditor,
@@ -55,6 +62,8 @@ import { TemplateUpdateService } from './template-update.service';
     CoursePlanningService,
     CourseCatalogService,
     TemplateUpdateService,
+    TemplatePushService,
+    TemplateAvailabilityService,
   ],
   exports: [ContentEditor, CourseVersionsService],
 })
