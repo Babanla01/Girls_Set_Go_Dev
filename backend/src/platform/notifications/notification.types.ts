@@ -134,6 +134,23 @@ export const NOTIFICATION_TYPES = {
     }),
   },
 
+  'suggestion.accepted': {
+    audience: 'INSTRUCTOR',
+    render: (p) => ({
+      title: 'Suggestion accepted',
+      body: text(p.label) ? `Your suggestion for ${text(p.label)} was added to the course template. Thank you!` : 'Your suggestion was added to the course template. Thank you!',
+      link: link(p.link, '/instructor'),
+    }),
+  },
+  'suggestion.declined': {
+    audience: 'INSTRUCTOR',
+    render: (p) => ({
+      title: 'Suggestion not accepted',
+      body: text(p.label) ? `Your suggestion for ${text(p.label)} was not accepted. There is a note for you with the suggestion.` : 'Your suggestion was not accepted. There is a note for you with the suggestion.',
+      link: link(p.link, '/instructor'),
+    }),
+  },
+
   // -------------------------------------------------------------------- admins
   'application.new': {
     audience: 'ADMIN',
@@ -141,6 +158,17 @@ export const NOTIFICATION_TYPES = {
       title: 'New application',
       body: text(p.reference) ? `Application ${text(p.reference)} is waiting for a decision.` : 'A new application is waiting for a decision.',
       link: link(p.link, '/admin/applications'),
+    }),
+  },
+  'suggestion.new': {
+    audience: 'ADMIN',
+    render: (p) => ({
+      title: 'New template suggestion',
+      body:
+        text(p.instructorName) && text(p.label)
+          ? `${text(p.instructorName)} suggested a change to the course template: ${text(p.label)}.`
+          : 'An instructor suggested a change to the course template.',
+      link: link(p.link, '/admin/template-suggestions'),
     }),
   },
   'email.acceptance_failed': {

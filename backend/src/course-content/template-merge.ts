@@ -92,9 +92,9 @@ function sortKeys(value: unknown): unknown {
 }
 
 /** Two values are "the same" when they hold the same content, whatever the order of their keys. */
-const canon = (value: unknown): string => JSON.stringify(sortKeys(value));
+export const canon = (value: unknown): string => JSON.stringify(sortKeys(value));
 
-const BLOCK_LABEL: Record<string, string> = {
+export const BLOCK_LABEL: Record<string, string> = {
   TEXT: 'Text',
   VIDEO: 'Video',
   ACTIVITY: 'Activity',
@@ -104,7 +104,7 @@ const BLOCK_LABEL: Record<string, string> = {
 };
 
 /** The first piece of readable text inside a block's data, shortened. */
-function shortText(value: unknown): string {
+export function shortText(value: unknown): string {
   const find = (node: unknown): string | null => {
     if (typeof node === 'string') return node.trim() === '' ? null : node;
     if (Array.isArray(node)) {
@@ -125,10 +125,10 @@ function shortText(value: unknown): string {
 }
 
 // The content of each kind of item - everything EXCEPT its id, origin, position and children.
-const weekContent = (week: SnapshotWeek) => ({ title: week.title, summary: week.summary });
-const lessonContent = (lesson: SnapshotLesson) => ({ title: lesson.title, summary: lesson.summary, estimatedMinutes: lesson.estimatedMinutes });
-const blockContent = (block: SnapshotBlock) => ({ type: block.type, instructorOnly: block.instructorOnly, data: block.data });
-const assignmentContent = (assignment: SnapshotAssignment) => ({
+export const weekContent = (week: SnapshotWeek) => ({ title: week.title, summary: week.summary });
+export const lessonContent = (lesson: SnapshotLesson) => ({ title: lesson.title, summary: lesson.summary, estimatedMinutes: lesson.estimatedMinutes });
+export const blockContent = (block: SnapshotBlock) => ({ type: block.type, instructorOnly: block.instructorOnly, data: block.data });
+export const assignmentContent = (assignment: SnapshotAssignment) => ({
   title: assignment.title,
   brief: assignment.brief,
   includes: assignment.includes,

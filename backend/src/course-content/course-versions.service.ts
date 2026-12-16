@@ -31,6 +31,8 @@ import type { DbClient } from '../common/types/db-client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ContentEditor } from './content-editor.service';
 import type { PublishDto } from './dto/publish.dto';
+import { withCredits } from './suggestion-credits';
+import { SuggestionCreditsService } from './suggestion-credits.service';
 import {
   Change,
   countChanges,
@@ -72,6 +74,7 @@ export class CourseVersionsService {
     private readonly prisma: PrismaService,
     private readonly editor: ContentEditor,
     private readonly audit: AuditService,
+    private readonly credits: SuggestionCreditsService,
   ) {}
 
   // ------------------------------------------------------ draft changes / preview
@@ -135,12 +138,15 @@ export class CourseVersionsService {
       const number = (latest._max.number ?? 0) + 1;
       const counts = countSnapshot(draft.snapshot);
 
+      // Publishing the course TEMPLATE credits (by name) the instructors whose accepted suggestions it now includes.
+      const credits = content.kind === ContentKind.TEMPLATE ? await this.credits.pending(tx, content.courseId) : { ids: [], names: [] };
+
       const created = await tx.courseVersion.create({
         data: {
           contentId,
           number,
           source: VersionSource.PUBLISH,
-          summary: dto.summary ?? summarizeChanges(changes),
+          summary: withCredits(dto.summary ?? summarizeChanges(changes), credits.names),
           snapshot: draft.snapshot as unknown as Prisma.InputJsonObject,
           changes: changes.map(toBrief) as unknown as Prisma.InputJsonArray,
           weekCount: counts.weeks,
@@ -151,6 +157,9 @@ export class CourseVersionsService {
         },
         select: versionSelect,
       });
+
+      // Remember which version credited each of those suggestions.
+      await this.credits.markApplied(tx, credits.ids, number);
 
       await tx.courseContent.update({
         where: { id: contentId },

@@ -131,6 +131,14 @@ enum PanelState {
   CLOSED
 }
 
+/// Where an instructor's suggestion for the course template stands.
+enum SuggestionStatus {
+  NEW
+  ACCEPTED
+  DECLINED
+  WITHDRAWN
+}
+
 /// What an instructor decides when reviewing a submission.
 enum ReviewOutcome {
   REVIEWED
@@ -346,6 +354,9 @@ model User {
   studentProfile              StudentProfile?
   /// Her saved settings (for now: the profile panel).
   preference                  UserPreference?
+  /// Suggestions for the course template that this person sent, and ones she answered.
+  templateSuggestionsSent     TemplateSuggestion[]    @relation("SuggestionAuthor")
+  templateSuggestionsReviewed TemplateSuggestion[]    @relation("SuggestionReviewer")
   studentApplication          StudentApplication?     @relation("ApplicationStudent")
   studentApplicationsReviewed StudentApplication[]    @relation("StudentApplicationReviewedBy")
   enrollments                 Enrollment[]            @relation("EnrollmentStudent")
@@ -548,6 +559,8 @@ model Course {
   cohorts   Cohort[]
   /// The course's master template and each cohort's copy of it.
   contents  CourseContent[]
+  /// Instructors' suggestions for this course's template.
+  templateSuggestions TemplateSuggestion[]
 
   @@unique([trackId, titleKey])
   @@index([trackId, status])
@@ -577,6 +590,8 @@ model Cohort {
   enrollments Enrollment[]
   /// This cohort's own copy of the course content (made from the course template on first use).
   courseContent CourseContent?
+  /// Suggestions for the course template made from this cohort's copy.
+  templateSuggestions TemplateSuggestion[]
 
   @@unique([courseId, nameKey])
   @@index([courseId, status])
@@ -1134,6 +1149,51 @@ model UserPreference {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("user_preferences")
+}
+
+// ------------------------------------------------------ suggestions for the course template
+
+/// An instructor's suggestion to change ONE item of the course TEMPLATE, made from her cohort's
+/// copy. It records her version, the template's version when she suggested it, and how an admin
+/// answered. What was suggested never changes and a suggestion is never deleted (the database
+/// refuses). An accepted one is stamped once with the template version that credited it.
+/// `contentId` is a plain id of her cohort's course copy, and `itemId` is the TEMPLATE item's id.
+model TemplateSuggestion {
+  id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  courseId            String           @map("course_id") @db.Uuid
+  cohortId            String           @map("cohort_id") @db.Uuid
+  contentId           String           @map("content_id") @db.Uuid
+  suggestedById       String           @map("suggested_by_id") @db.Uuid
+  /// WEEK, LESSON, BLOCK or ASSIGNMENT (enforced by the database).
+  entity              String           @db.VarChar(12)
+  itemId              String           @map("item_id") @db.Uuid
+  /// A short human label, e.g. Lesson "Colour" (Week 2).
+  label               String           @db.VarChar(200)
+  message             String?          @db.VarChar(500)
+  /// The template version her suggestion was made against.
+  baseTemplateVersion Int              @map("base_template_version")
+  /// The template item's content then, and her version of it.
+  base                Json
+  proposed            Json
+  status              SuggestionStatus @default(NEW)
+  reviewedById        String?          @map("reviewed_by_id") @db.Uuid
+  reviewedAt          DateTime?        @map("reviewed_at") @db.Timestamptz(3)
+  /// Shown to the instructor. Required when declined.
+  reviewNote          String?          @map("review_note") @db.VarChar(500)
+  /// For an accepted suggestion: the template version that credited it (empty until then).
+  appliedInVersion    Int?             @map("applied_in_version")
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  course      Course @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  cohort      Cohort @relation(fields: [cohortId], references: [id], onDelete: Restrict)
+  suggestedBy User   @relation("SuggestionAuthor", fields: [suggestedById], references: [id], onDelete: Restrict)
+  reviewedBy  User?  @relation("SuggestionReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([courseId, status])
+  @@index([suggestedById, createdAt(sort: Desc)])
+  @@map("template_suggestions")
 }
 
 // ============================================================================
