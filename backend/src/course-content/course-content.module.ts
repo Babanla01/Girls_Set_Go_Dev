@@ -9,6 +9,10 @@
  * to chosen cohorts, the list of cohorts with an update waiting, and instructors' suggestions
  * for the template (sent from a copy, accepted or declined by an admin).
  *
+ * It also owns the two course settings ("instructors publish without admin review" and the
+ * weekly admin summary), the optional extras of publishing (notify the students, suggest to the
+ * template), and the weekly summary email.
+ *
  * It also REGISTERS the ownership rule "who may open / edit a course copy" with
  * the permission framework (deny by default):
  *   - an admin: any template or cohort copy;
@@ -21,9 +25,12 @@ import { ContentKind, Role } from '@prisma/client';
 
 import { AuthModule } from '../auth/auth.module';
 import { PolicyService } from '../auth/policy/policy.service';
+import { SettingsRegistry } from '../platform/settings/settings.registry';
 import { PrismaService } from '../prisma/prisma.service';
+import { AnnouncementsModule } from '../web/announcements/announcements.module';
 import { ContentEditor, ManageResource } from './content-editor.service';
 import { COURSE_CONTENT_MANAGE } from './course-content.constants';
+import { COURSE_SETTINGS } from './courses.settings';
 import { CourseCatalogController } from './course-catalog.controller';
 import { CourseCatalogService } from './course-catalog.service';
 import { CourseContentController } from './course-content.controller';
@@ -35,6 +42,8 @@ import { CourseRestoreService } from './course-restore.service';
 import { CourseStructureService } from './course-structure.service';
 import { CourseVersionsService } from './course-versions.service';
 import { LessonBlocksService } from './lesson-blocks.service';
+import { PublishExtrasService } from './publish-extras.service';
+import { PublishPolicyService } from './publish-policy.service';
 import { SuggestionCreditsService } from './suggestion-credits.service';
 import { TemplateAvailabilityController } from './template-availability.controller';
 import { TemplateAvailabilityService } from './template-availability.service';
@@ -45,9 +54,10 @@ import { TemplateSuggestionsController } from './template-suggestions.controller
 import { TemplateSuggestionsService } from './template-suggestions.service';
 import { TemplateUpdateController } from './template-update.controller';
 import { TemplateUpdateService } from './template-update.service';
+import { WeeklySummaryService } from './weekly-summary.service';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, AnnouncementsModule],
   controllers: [
     CourseContentController,
     CourseRestoreController,
@@ -73,6 +83,9 @@ import { TemplateUpdateService } from './template-update.service';
     TemplateAvailabilityService,
     TemplateSuggestionsService,
     SuggestionCreditsService,
+    PublishPolicyService,
+    PublishExtrasService,
+    WeeklySummaryService,
   ],
   exports: [ContentEditor, CourseVersionsService],
 })
@@ -80,9 +93,13 @@ export class CourseContentModule implements OnModuleInit {
   constructor(
     private readonly policy: PolicyService,
     private readonly prisma: PrismaService,
+    private readonly settingsRegistry: SettingsRegistry,
   ) {}
 
   onModuleInit(): void {
+    // The two course settings appear in the admin settings screens.
+    this.settingsRegistry.register(COURSE_SETTINGS);
+
     this.policy.register<ManageResource>(COURSE_CONTENT_MANAGE, async (user, resource) => {
       if (user.role === Role.ADMIN) return true;
       if (user.role !== Role.INSTRUCTOR) return false;

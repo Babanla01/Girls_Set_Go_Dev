@@ -30,6 +30,7 @@ import { AuditService } from '../common/audit/audit.service';
 import type { DbClient } from '../common/types/db-client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ContentEditor } from './content-editor.service';
+import { PublishPolicyService } from './publish-policy.service';
 import type { DiscardDraftDto } from './dto/discard-draft.dto';
 import type { RestoreDto } from './dto/restore.dto';
 import { countSnapshot, EMPTY_SNAPSHOT, loadDraft, parseSnapshot, Snapshot } from './snapshot';
@@ -47,6 +48,7 @@ export class CourseRestoreService {
     private readonly prisma: PrismaService,
     private readonly editor: ContentEditor,
     private readonly audit: AuditService,
+    private readonly policy: PublishPolicyService,
   ) {}
 
   // ----------------------------------------------------------------- restore
@@ -55,6 +57,9 @@ export class CourseRestoreService {
     if (number < 1 || number > MAX_VERSION_NUMBER) throw new NotFoundException(`Version ${number} not found.`);
 
     return this.editor.run(user, contentId, async (tx, content) => {
+      // Restoring makes an older version live, so it follows the same rule as publishing.
+      await this.policy.assertMayPublish(user);
+
       const target = await tx.courseVersion.findUnique({
         where: { contentId_number: { contentId, number } },
         select: { snapshot: true },

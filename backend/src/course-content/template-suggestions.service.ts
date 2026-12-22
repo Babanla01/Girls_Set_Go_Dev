@@ -40,6 +40,9 @@ import { clearDraft, writeSnapshot } from './write-snapshot';
 /** Where an admin opens the suggestion queue in the portal (a placeholder until a front-end exists). */
 export const SUGGESTIONS_PAGE_PATH = '/admin/template-suggestions';
 
+/** The most suggestions one publish can send by itself (the "suggest to the template" option). */
+export const MAX_AUTOMATIC_SUGGESTIONS = 25;
+
 const adminSelect = {
   id: true,
   entity: true,
@@ -68,7 +71,7 @@ export class TemplateSuggestionsService {
 
   // =================================================================== INSTRUCTOR
 
-  async create(user: AuthenticatedUser, contentId: string, dto: CreateSuggestionDto, context: RequestContext) {
+  async create(user: AuthenticatedUser, contentId: string, dto: CreateSuggestionDto, context: RequestContext, options: { notifyAdmins?: boolean } = {}) {
     if (user.role !== Role.INSTRUCTOR) throw new ForbiddenException('Admins edit the template directly, so only instructors send suggestions.');
     await this.editor.open(user, contentId); // permission: the cohort's own instructors
 
@@ -150,9 +153,48 @@ export class TemplateSuggestionsService {
       metadata: { courseId: content.courseId, cohortId: content.cohortId, entity: dto.entity },
       ipAddress: context.ipAddress,
     });
-    await this.tellAdmins(row.id, user.fullName, content.course.title, row.label);
+    if (options.notifyAdmins !== false) await this.tellAdmins(row.id, user.fullName, content.course.title, row.label);
 
     return this.instructorView(row);
+  }
+
+  /**
+   * The "suggest to the template" option of publishing: suggests each item EDITED in that publish.
+   * Items that do not qualify (not from the template, the same as the template, already suggested)
+   * are quietly skipped; at most 25 are sent. The admins get ONE notification for the whole batch.
+   */
+  async createFromPublish(
+    user: AuthenticatedUser,
+    contentId: string,
+    items: { entity: SuggestionEntity; itemId: string }[],
+    versionNumber: number,
+    context: RequestContext,
+  ): Promise<{ created: number; skipped: number }> {
+    if (user.role !== Role.INSTRUCTOR) return { created: 0, skipped: items.length };
+
+    let created = 0;
+    for (const item of items.slice(0, MAX_AUTOMATIC_SUGGESTIONS)) {
+      try {
+        await this.create(user, contentId, { entity: item.entity, itemId: item.itemId }, context, { notifyAdmins: false });
+        created += 1;
+      } catch {
+        // Not from the template, the same as the template, or already suggested: simply skipped.
+      }
+    }
+
+    if (created > 0) {
+      const content = await this.prisma.courseContent.findUnique({
+        where: { id: contentId },
+        select: { cohort: { select: { name: true } }, course: { select: { title: true } } },
+      });
+      await this.tellAdmins(
+        `${contentId}:${versionNumber}`,
+        user.fullName,
+        content?.course.title ?? '',
+        `${created} change${created === 1 ? '' : 's'} from ${content?.cohort?.name ?? 'a cohort'}`,
+      );
+    }
+    return { created, skipped: items.length - created };
   }
 
   async listMine(user: AuthenticatedUser, contentId: string) {

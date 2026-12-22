@@ -177,6 +177,49 @@ const BUILDERS: Record<string, (payload: Payload) => Content | null> = {
     };
   },
 
+  // Tells the admins what instructors published this week and how many template suggestions wait.
+  'course-weekly-summary': (p) => {
+    const words = (value: unknown) => (typeof value === 'string' ? value : '');
+    const whole = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+    const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+    const cohorts = Array.isArray(p.cohorts) ? (p.cohorts as Record<string, unknown>[]) : [];
+    const pending = whole(p.pendingSuggestions);
+    const arrived = whole(p.newSuggestions);
+    const total = whole(p.totalVersions);
+
+    const paragraphs: string[] = [`Here is what instructors changed in the courses between ${words(p.periodStart)} and ${words(p.periodEnd)}.`];
+    if (cohorts.length === 0) {
+      paragraphs.push('No instructor published a course change this week.');
+    } else {
+      paragraphs.push(`${total} ${plural(total, 'version was', 'versions were')} published by instructors:`);
+      for (const cohort of cohorts) {
+        const versions = whole(cohort.versions);
+        const restores = whole(cohort.restores);
+        const people = Array.isArray(cohort.publishers) ? (cohort.publishers as unknown[]).filter((name): name is string => typeof name === 'string').join(', ') : '';
+        paragraphs.push(
+          `${words(cohort.cohortName)} (${words(cohort.courseTitle)}): ${versions} ${plural(versions, 'version', 'versions')}` +
+            `${restores > 0 ? `, including ${restores} ${plural(restores, 'restore', 'restores')}` : ''}${people ? ` - by ${people}` : ''}.`,
+        );
+      }
+      const more = whole(p.moreCohorts);
+      if (more > 0) paragraphs.push(`...and ${more} more ${plural(more, 'cohort', 'cohorts')}.`);
+    }
+    paragraphs.push(
+      pending > 0
+        ? `${pending} template ${plural(pending, 'suggestion is', 'suggestions are')} waiting for your review${arrived > 0 ? ` (${arrived} arrived this week)` : ''}.`
+        : 'No template suggestions are waiting for review.',
+    );
+
+    const url = words(p.actionUrl);
+    return {
+      subject: cohorts.length > 0 ? `Course changes this week: ${total} ${plural(total, 'version', 'versions')} published` : 'Course summary for this week',
+      greeting: greeting(p),
+      paragraphs,
+      action: /^https?:\/\//.test(url) ? { label: pending > 0 ? 'Review the suggestions' : 'Open the admin area', url } : undefined,
+      footer: 'You get this email once a week. An admin can turn it off in the settings.',
+    };
+  },
+
   // Tells a student her work was reviewed. It never includes the feedback or the scores.
   'submission-reviewed': (p) => {
     const url = safeUrl(p.actionUrl);

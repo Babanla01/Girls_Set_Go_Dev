@@ -31,6 +31,8 @@ import type { DbClient } from '../common/types/db-client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ContentEditor } from './content-editor.service';
 import type { PublishDto } from './dto/publish.dto';
+import { PublishExtrasService } from './publish-extras.service';
+import { PublishPolicyService } from './publish-policy.service';
 import { withCredits } from './suggestion-credits';
 import { SuggestionCreditsService } from './suggestion-credits.service';
 import {
@@ -75,6 +77,8 @@ export class CourseVersionsService {
     private readonly editor: ContentEditor,
     private readonly audit: AuditService,
     private readonly credits: SuggestionCreditsService,
+    private readonly policy: PublishPolicyService,
+    private readonly extras: PublishExtrasService,
   ) {}
 
   // ------------------------------------------------------ draft changes / preview
@@ -122,7 +126,10 @@ export class CourseVersionsService {
   // ----------------------------------------------------------------- publish
 
   async publish(user: AuthenticatedUser, contentId: string, dto: PublishDto, context: RequestContext) {
-    return this.editor.run(user, contentId, async (tx, content) => {
+    const outcome = await this.editor.run(user, contentId, async (tx, content) => {
+      // With "instructors publish without admin review" turned off, only admins make a version live.
+      await this.policy.assertMayPublish(user);
+
       if (dto.expectedDraftRevision !== undefined && dto.expectedDraftRevision !== content.draftRevision) {
         throw new ConflictException('The draft changed after you reviewed it. Review the changes again before publishing.');
       }
@@ -180,8 +187,19 @@ export class CourseVersionsService {
         tx,
       );
 
-      return { version: this.toView(created, new Map([[user.id, user.fullName]]), number) };
+      return {
+        version: this.toView(created, new Map([[user.id, user.fullName]]), number),
+        // What was EDITED in this publish (for the "suggest to the template" option).
+        edited: changes.flatMap((change) => (change.type === 'EDITED' && change.kind !== 'CLASS' ? [{ entity: change.kind, itemId: change.id }] : [])),
+      };
     });
+
+    // The optional extras run after the version is saved: a problem there never undoes the publish
+    // or hides its result.
+    const extras = await this.extras
+      .afterPublish(user, contentId, dto, { versionNumber: outcome.version.number, summary: outcome.version.summary, edited: outcome.edited }, context)
+      .catch(() => null);
+    return extras ? { version: outcome.version, extras } : { version: outcome.version };
   }
 
   // ---------------------------------------------------------------- history

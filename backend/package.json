@@ -23,7 +23,8 @@
     "db:seed": "npm run build --silent && node dist/cli/seed.js",
     "retention:run": "npm run build --silent && node dist/cli/run-retention.js",
     "email:send": "npm run build --silent && node dist/cli/send-emails.js",
-    "completion:sweep": "npm run build --silent && node dist/cli/run-completion-sweep.js"
+    "completion:sweep": "npm run build --silent && node dist/cli/run-completion-sweep.js",
+    "summary:weekly": "npm run build --silent && node dist/cli/run-weekly-summary.js"
   },
   "dependencies": {
     "@nest-lab/throttler-storage-redis": "^1.1.0",
