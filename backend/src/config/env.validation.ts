@@ -95,6 +95,24 @@ const envSchema = z.object({
   FRONTEND_REVALIDATE_SECRET: optionalText.refine((value) => value === undefined || value.length >= 16, {
     message: 'must be at least 16 characters long',
   }),
+
+  // --- WEB: shop payments. All secrets live HERE, never in the database or the code. ---
+  // "mock" = a pretend provider for development and tests (it can NEVER take payments in production).
+  // "stripe" = Stripe. A future provider (for example Paystack) is added the same way.
+  PAYMENT_PROVIDER: z.enum(['mock', 'stripe']).default('mock'),
+  // Stripe secret key (sk_test_... while testing). Required when PAYMENT_PROVIDER=stripe.
+  STRIPE_SECRET_KEY: optionalText.refine((value) => value === undefined || /^(sk|rk)_(test|live)_[A-Za-z0-9]+$/.test(value), {
+    message: 'must look like sk_test_... (or sk_live_... when going live)',
+  }),
+  // The signing secret of the webhook endpoint (whsec_...). Required when PAYMENT_PROVIDER=stripe.
+  STRIPE_WEBHOOK_SECRET: optionalText.refine((value) => value === undefined || /^whsec_[A-Za-z0-9]+$/.test(value), {
+    message: 'must look like whsec_...',
+  }),
+  // The go-live switch. A LIVE Stripe key is refused unless this is "true", so real money can never move by accident.
+  PAYMENTS_GO_LIVE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
 });
 
 /** The validated, correctly-typed settings object used across the app. */
@@ -153,6 +171,21 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     throw new Error(
       'Invalid environment configuration:\n  - FRONTEND_REVALIDATE_URL and FRONTEND_REVALIDATE_SECRET: give both, or neither',
     );
+  }
+
+  // Shop payments: Stripe needs both of its secrets, and a LIVE key needs the explicit go-live switch.
+  const { PAYMENT_PROVIDER, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, PAYMENTS_GO_LIVE } = result.data;
+  if (PAYMENT_PROVIDER === 'stripe') {
+    if (!STRIPE_SECRET_KEY || !STRIPE_WEBHOOK_SECRET) {
+      throw new Error(
+        'Invalid environment configuration:\n  - STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET: both are required when PAYMENT_PROVIDER=stripe',
+      );
+    }
+    if (/_live_/.test(STRIPE_SECRET_KEY) && !PAYMENTS_GO_LIVE) {
+      throw new Error(
+        'Invalid environment configuration:\n  - STRIPE_SECRET_KEY: this is a LIVE key, but PAYMENTS_GO_LIVE is not "true". Use a test key (sk_test_...) until you are ready to take real payments.',
+      );
+    }
   }
 
   return result.data;

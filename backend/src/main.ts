@@ -14,7 +14,9 @@ import type { Env } from './config/env.validation';
 
 async function bootstrap(): Promise<void> {
   // bufferLogs keeps early messages until the structured logger is ready.
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  // rawBody keeps an untouched copy of each JSON request's bytes next to the parsed one: the payment
+  // webhook needs it to check the provider's signature. Nothing else changes for any other route.
+  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
   app.useLogger(app.get(Logger));
 
   configureApp(app);
