@@ -317,6 +317,59 @@ enum ShopStockMovementType {
   RETURN
 }
 
+/// (WEB) Where a checkout stands. OPEN = the customer is on the payment page (stock is held for her);
+/// PAID = paid, an order exists; EXPIRED / CANCELLED / FAILED = nothing was bought (held stock was released).
+enum ShopCheckoutStatus {
+  OPEN
+  PAID
+  EXPIRED
+  CANCELLED
+  FAILED
+}
+
+/// (WEB) How an order reaches the customer. NONE = nothing physical (a sponsorship).
+enum ShopDeliveryMethod {
+  SHIP
+  COLLECT
+  NONE
+}
+
+/// (WEB) Payment state of an order (an order exists only once it is paid). Set from the payment provider only.
+enum ShopPaymentStatus {
+  PAID
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+/// (WEB) Where an order is in packing and delivery.
+enum ShopFulfilmentStatus {
+  PENDING
+  SHIPPED
+  COLLECTED
+  RETURNED
+  NOT_REQUIRED
+}
+
+/// (WEB) A refund asked of the payment provider. PENDING until the provider confirms.
+enum ShopRefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+/// (WEB) Who started a refund: an admin here, or the provider's own dashboard (picked up from its message).
+enum ShopRefundSource {
+  ADMIN
+  PROVIDER
+}
+
+/// (WEB) What happened to a message from the payment provider. REVIEW = a person must look at it.
+enum ShopWebhookStatus {
+  PROCESSED
+  IGNORED
+  REVIEW
+}
+
 // -------------------------------------------------------------------- models
 
 /// Every person who can sign in: students, instructors and admins.
@@ -379,6 +432,8 @@ model User {
   annAnnouncementsAuthored    AnnAnnouncement[]       @relation("AnnAnnouncementAuthor")
   formSubmissionsHandled      FormSubmission[]        @relation("FormSubmissionHandledBy")
   shopStockMovementsMade      ShopStockMovement[]     @relation("ShopStockMovementActor")
+  shopOrderEventsMade         ShopOrderEvent[]        @relation("ShopOrderEventActor")
+  shopRefundsMade             ShopRefund[]            @relation("ShopRefundActor")
   // --- end relations: WEB ---
 
   @@index([role, status])
@@ -1647,6 +1702,8 @@ model ShopProduct {
   relatedBy  ShopProductLink[]   @relation("ShopProductLinkTo")
   movements  ShopStockMovement[]
   alerts     ShopStockAlert[]
+  checkoutItems ShopCheckoutItem[]
+  orderItems    ShopOrderItem[]
 
   @@index([status, categoryId])
   @@index([status, isFeatured, displayOrder])
@@ -1723,4 +1780,217 @@ model ShopStockAlert {
   @@index([productId, notifiedAt])
   @@index([email, notifiedAt])
   @@map("shop_stock_alerts")
+}
+
+/// One attempt to buy: created when the customer is sent to pay, BEFORE any order exists. It holds her
+/// details and a frozen copy of the cart and prices, and the stock held for her. It ends as PAID (an order
+/// was created from it) or EXPIRED / CANCELLED / FAILED (the held stock went back). Money is WHOLE CENTS.
+/// The customer's details are personal data: admin-only, never in logs.
+model ShopCheckout {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Shown in links and to support, e.g. "CHK-7K3M9QX2AB". Random and unguessable.
+  reference         String             @unique @db.VarChar(20)
+  status            ShopCheckoutStatus @default(OPEN)
+  /// Which payment provider handled it ("stripe", "mock", later "paystack").
+  provider          String             @db.VarChar(20)
+  /// The provider's id for this payment page. Empty only for a moment while the page is being created.
+  providerSessionId String?            @unique @map("provider_session_id") @db.VarChar(255)
+  /// Where the customer pays (the provider's page).
+  redirectUrl       String?            @map("redirect_url") @db.VarChar(1000)
+  /// Fingerprint of cart + email, so a double click does not hold the stock twice.
+  cartHash          String             @map("cart_hash") @db.Char(64)
+  customerEmail     String             @map("customer_email") @db.VarChar(254)
+  customerFirstName String             @map("customer_first_name") @db.VarChar(60)
+  customerLastName  String             @map("customer_last_name") @db.VarChar(60)
+  customerPhone     String?            @map("customer_phone") @db.VarChar(30)
+  adultConfirmedAt  DateTime           @map("adult_confirmed_at") @db.Timestamptz(3)
+  marketingOptIn    Boolean            @default(false) @map("marketing_opt_in")
+  deliveryMethod    ShopDeliveryMethod @map("delivery_method")
+  shipLine1         String?            @map("ship_line1") @db.VarChar(100)
+  shipLine2         String?            @map("ship_line2") @db.VarChar(100)
+  shipCity          String?            @map("ship_city") @db.VarChar(60)
+  shipState         String?            @map("ship_state") @db.Char(2)
+  shipZip           String?            @map("ship_zip") @db.VarChar(10)
+  shipCountry       String             @default("US") @map("ship_country") @db.Char(2)
+  subtotalCents     Int                @map("subtotal_cents")
+  shippingCents     Int                @map("shipping_cents")
+  /// Kept in the structure for later; 0 until sales tax is switched on.
+  taxCents          Int                @default(0) @map("tax_cents")
+  discountCents     Int                @default(0) @map("discount_cents")
+  totalCents        Int                @map("total_cents")
+  currency          String             @default("USD") @db.Char(3)
+  /// The stock hold (and the provider's payment page) ends at this time.
+  expiresAt         DateTime           @map("expires_at") @db.Timestamptz(3)
+  /// The last reason a card attempt failed (the customer may still try again until it expires).
+  lastFailure       String?            @map("last_failure") @db.VarChar(200)
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  items ShopCheckoutItem[]
+  order ShopOrder?
+
+  @@index([status, expiresAt])
+  @@index([customerEmail, status])
+  @@index([cartHash, status])
+  @@map("shop_checkouts")
+}
+
+/// A line of a checkout: the product and the price AS IT WAS when the customer started paying. Never changes.
+model ShopCheckoutItem {
+  checkoutId     String @map("checkout_id") @db.Uuid
+  position       Int
+  productId      String @map("product_id") @db.Uuid
+  sku            String @db.VarChar(40)
+  name           String @db.VarChar(120)
+  unitPriceCents Int    @map("unit_price_cents")
+  quantity       Int
+  lineTotalCents Int    @map("line_total_cents")
+  /// true = stock was held for this line (a sponsorship holds none).
+  held           Boolean @default(true)
+
+  checkout ShopCheckout @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
+  product  ShopProduct  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@id([checkoutId, position])
+  @@index([productId])
+  @@map("shop_checkout_items")
+}
+
+/// A PAID order. An order exists only after the payment was confirmed by the provider and checked by us
+/// directly with the provider; one checkout can make at most one order. MONEY IS WHOLE CENTS and cannot be
+/// changed after creation (the database refuses); the items must add up to the totals. Personal data:
+/// admin-only, never in logs. `refundedCents` and `paymentStatus` are kept by the database from the refund rows.
+model ShopOrder {
+  id                String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Shown to people, e.g. "GSG-1042". Generated by the database.
+  orderNumber       String               @unique @default(dbgenerated("next_shop_order_number()")) @map("order_number") @db.VarChar(20)
+  checkoutId        String               @unique @map("checkout_id") @db.Uuid
+  placedAt          DateTime             @default(now()) @map("placed_at") @db.Timestamptz(3)
+  customerEmail     String               @map("customer_email") @db.VarChar(254)
+  customerFirstName String               @map("customer_first_name") @db.VarChar(60)
+  customerLastName  String               @map("customer_last_name") @db.VarChar(60)
+  customerPhone     String?              @map("customer_phone") @db.VarChar(30)
+  /// The buyer confirmed she is an adult (18 or over).
+  adultConfirmedAt  DateTime             @map("adult_confirmed_at") @db.Timestamptz(3)
+  marketingOptIn    Boolean              @default(false) @map("marketing_opt_in")
+  deliveryMethod    ShopDeliveryMethod   @map("delivery_method")
+  shipLine1         String?              @map("ship_line1") @db.VarChar(100)
+  shipLine2         String?              @map("ship_line2") @db.VarChar(100)
+  shipCity          String?              @map("ship_city") @db.VarChar(60)
+  shipState         String?              @map("ship_state") @db.Char(2)
+  shipZip           String?              @map("ship_zip") @db.VarChar(10)
+  shipCountry       String               @default("US") @map("ship_country") @db.Char(2)
+  subtotalCents     Int                  @map("subtotal_cents")
+  shippingCents     Int                  @map("shipping_cents")
+  taxCents          Int                  @default(0) @map("tax_cents")
+  discountCents     Int                  @default(0) @map("discount_cents")
+  totalCents        Int                  @map("total_cents")
+  currency          String               @default("USD") @db.Char(3)
+  paymentStatus     ShopPaymentStatus    @default(PAID) @map("payment_status")
+  fulfilmentStatus  ShopFulfilmentStatus @default(PENDING) @map("fulfilment_status")
+  paymentProvider   String               @map("payment_provider") @db.VarChar(20)
+  providerSessionId String               @unique @map("provider_session_id") @db.VarChar(255)
+  /// The provider's id of the payment itself (what a refund is made against).
+  providerPaymentId String?              @unique @map("provider_payment_id") @db.VarChar(255)
+  /// Money given back so far (the sum of the successful refunds; kept by the database).
+  refundedCents     Int                  @default(0) @map("refunded_cents")
+  staffNote         String               @default("") @map("staff_note") @db.VarChar(1000)
+  /// Set when something needs a person to look at (for example stock ran out between paying and confirming).
+  reviewReason      String?              @map("review_reason") @db.VarChar(300)
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  checkout ShopCheckout     @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
+  items    ShopOrderItem[]
+  events   ShopOrderEvent[]
+  refunds  ShopRefund[]
+
+  @@index([placedAt(sort: Desc)])
+  @@index([customerEmail])
+  @@index([paymentStatus, fulfilmentStatus])
+  @@map("shop_orders")
+}
+
+/// A line of an order, with the product's name and price as they were on the day. Never changes
+/// (except how many units came back).
+model ShopOrderItem {
+  id               String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId          String @map("order_id") @db.Uuid
+  productId        String @map("product_id") @db.Uuid
+  sku              String @db.VarChar(40)
+  name             String @db.VarChar(120)
+  unitPriceCents   Int    @map("unit_price_cents")
+  quantity         Int
+  lineTotalCents   Int    @map("line_total_cents")
+  taxCents         Int    @default(0) @map("tax_cents")
+  /// true = stock is counted for this product.
+  tracked          Boolean @default(true)
+  /// Units put back into stock after a refund.
+  returnedQuantity Int    @default(0) @map("returned_quantity")
+
+  order   ShopOrder   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  product ShopProduct @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("shop_order_items")
+}
+
+/// The history of an order ("Payment confirmed", "Refund issued" ...). APPEND-ONLY. Never holds personal details.
+model ShopOrderEvent {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  type      String   @db.VarChar(40)
+  message   String   @db.VarChar(300)
+  actorId   String?  @map("actor_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  order ShopOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  actor User?     @relation("ShopOrderEventActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, createdAt])
+  @@map("shop_order_events")
+}
+
+/// Money given back for an order. Asked of the payment provider; the order's refunded amount follows the
+/// SUCCEEDED rows (the database keeps it). `idempotencyKey` makes a repeated request harmless.
+model ShopRefund {
+  id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId          String           @map("order_id") @db.Uuid
+  amountCents      Int              @map("amount_cents")
+  status           ShopRefundStatus @default(PENDING)
+  source           ShopRefundSource @default(ADMIN)
+  reason           String           @default("") @db.VarChar(300)
+  providerRefundId String?          @unique @map("provider_refund_id") @db.VarChar(255)
+  idempotencyKey   String           @unique @map("idempotency_key") @db.VarChar(80)
+  /// Which items go back into stock: [{ orderItemId, quantity }]. Applied once, when the refund succeeds.
+  restock          Json             @default("[]")
+  restockedAt      DateTime?        @map("restocked_at") @db.Timestamptz(3)
+  failureMessage   String?          @map("failure_message") @db.VarChar(300)
+  actorId          String?          @map("actor_id") @db.Uuid
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  order ShopOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  actor User?     @relation("ShopRefundActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, status])
+  @@map("shop_refunds")
+}
+
+/// Every message received from the payment provider, once. The (provider, eventId) pair is unique, so a
+/// message delivered twice (providers do this) is recognised and changes nothing. No personal details here.
+model ShopWebhookEvent {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider          String            @db.VarChar(20)
+  eventId           String            @map("event_id") @db.VarChar(255)
+  type              String            @db.VarChar(60)
+  status            ShopWebhookStatus
+  outcome           String            @default("") @db.VarChar(300)
+  checkoutReference String?           @map("checkout_reference") @db.VarChar(20)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([provider, eventId])
+  @@index([status, createdAt])
+  @@map("shop_webhook_events")
 }
