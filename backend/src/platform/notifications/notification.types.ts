@@ -171,6 +171,22 @@ export const NOTIFICATION_TYPES = {
       link: link(p.link, '/admin/template-suggestions'),
     }),
   },
+  'order.new': {
+    audience: 'ADMIN',
+    render: (p) => {
+      const cents = count(p.totalCents);
+      const total = cents === null ? '' : ` · $${(cents / 100).toFixed(2)}`;
+      return { title: 'New order', body: `Order ${text(p.orderNumber, 'a new order')}${total}`, link: link(p.link, '/admin/shop/orders') };
+    },
+  },
+  'payment.needs_review': {
+    audience: 'ADMIN',
+    render: (p) => ({
+      title: 'A payment needs attention',
+      body: `${text(p.reason, 'Something about a payment needs a person to look at it.')}${text(p.reference) ? ` Reference ${text(p.reference)}.` : ''}`,
+      link: link(p.link, '/admin/shop/orders?needsReview=true'),
+    }),
+  },
   'email.acceptance_failed': {
     audience: 'ADMIN',
     render: (p) => ({

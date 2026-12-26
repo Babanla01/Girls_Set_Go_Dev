@@ -8,6 +8,8 @@
  *   notify-me-confirmation   "You're on the list" with an unsubscribe link
  *   applications-open        "Applications are now open" with an Apply button
  *   back-in-stock            "<product> is back in stock" with a link to it (sent once)
+ *   order-confirmation       the receipt: order number, items, totals, how it will reach the customer
+ *   order-refund             "We have refunded $X for order GSG-1042"
  *
  * HOW IT FITS: the learning portal's email system (src/common/email/email.templates.ts) owns the
  * layout and the HTML escaping; it merges THESE builders into its own list (one line there). A
@@ -28,6 +30,10 @@ export interface WebEmailContent {
 
 type Payload = Record<string, unknown>;
 type Builder = (payload: Payload) => WebEmailContent | null;
+
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+/** Whole cents to "$12.34" (words only; calculations never use this). */
+const money = (cents: unknown): string => (typeof cents === 'number' && Number.isFinite(cents) ? usd.format(cents / 100) : '');
 
 const text = (value: unknown, max = 2000): string => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 /** One line only (for subjects and names). */
@@ -113,6 +119,52 @@ export const WEB_EMAIL_BUILDERS: Record<string, Builder> = {
       paragraphs: ['Good news: applications for Girls Set Go are now open.', ...(start ? [`The next cohort starts on ${start}.`] : [])],
       action: { label: 'Apply now', url: applyUrl },
       footer: `You asked us to tell you when applications open. Unsubscribe any time: ${unsubscribeUrl}`,
+    };
+  },
+
+  'order-confirmation': (p) => {
+    const orderNumber = line(p.orderNumber, 20);
+    const total = money(p.totalCents);
+    if (!orderNumber || !total || !Array.isArray(p.items) || p.items.length === 0) return null;
+
+    const items = p.items
+      .map((item) => {
+        const row = (item ?? {}) as Payload;
+        const quantity = typeof row.quantity === 'number' ? row.quantity : 1;
+        return `${quantity} x ${line(row.name, 120)}: ${money(row.lineTotalCents)}`;
+      })
+      .filter((entry) => !entry.endsWith(': '));
+
+    const delivery =
+      p.delivery === 'SHIP'
+        ? 'We will post your order and email you when it ships, usually within 2 to 3 business days.'
+        : p.delivery === 'COLLECT'
+          ? `You chose: ${line(p.collectLabel, 120) || 'collection at an event'}. We will be in touch with the details.`
+          : 'Thank you for your support. Nothing needs to be posted for this order.';
+
+    const totals = [`Subtotal: ${money(p.subtotalCents)}`];
+    if (typeof p.shippingCents === 'number' && p.shippingCents > 0) totals.push(`Shipping: ${money(p.shippingCents)}`);
+    if (typeof p.taxCents === 'number' && p.taxCents > 0) totals.push(`Tax: ${money(p.taxCents)}`);
+    totals.push(`Total paid: ${total}`);
+
+    return {
+      subject: `Your Girls Set Go order ${orderNumber}`,
+      greeting: line(p.firstName, 60) ? `Hello ${line(p.firstName, 60)},` : 'Hello,',
+      paragraphs: [`Thank you for your order. Your order number is ${orderNumber}.`, ...items, ...totals, delivery],
+      footer: 'Please keep this email as your receipt.',
+    };
+  },
+
+  'order-refund': (p) => {
+    const orderNumber = line(p.orderNumber, 20);
+    const amount = money(p.amountCents);
+    if (!orderNumber || !amount) return null;
+
+    return {
+      subject: `Your refund for order ${orderNumber}`,
+      greeting: line(p.firstName, 60) ? `Hello ${line(p.firstName, 60)},` : 'Hello,',
+      paragraphs: [`We have refunded ${amount} for order ${orderNumber}.`, 'It can take 5 to 10 business days to appear on your statement, depending on your bank.'],
+      footer: 'If you have any questions, just reply to this email.',
     };
   },
 
