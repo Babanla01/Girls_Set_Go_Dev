@@ -434,6 +434,7 @@ model User {
   shopStockMovementsMade      ShopStockMovement[]     @relation("ShopStockMovementActor")
   shopOrderEventsMade         ShopOrderEvent[]        @relation("ShopOrderEventActor")
   shopRefundsMade             ShopRefund[]            @relation("ShopRefundActor")
+  shopShipmentsMade           ShopShipment[]          @relation("ShopShipmentActor")
   // --- end relations: WEB ---
 
   @@index([role, status])
@@ -1901,9 +1902,10 @@ model ShopOrder {
   updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   checkout ShopCheckout     @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
-  items    ShopOrderItem[]
-  events   ShopOrderEvent[]
-  refunds  ShopRefund[]
+  items     ShopOrderItem[]
+  events    ShopOrderEvent[]
+  refunds   ShopRefund[]
+  shipments ShopShipment[]
 
   @@index([placedAt(sort: Desc)])
   @@index([customerEmail])
@@ -1993,4 +1995,27 @@ model ShopWebhookEvent {
   @@unique([provider, eventId])
   @@index([status, createdAt])
   @@map("shop_webhook_events")
+}
+
+/// One parcel sent for an order: who carried it and its tracking number. A re-send after a return makes a NEW row.
+/// Rows are never deleted; only a typing mistake in the carrier, tracking number or note can be corrected.
+model ShopShipment {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId        String    @map("order_id") @db.Uuid
+  /// "USPS", "UPS", "FedEx", "DHL" or any other carrier name.
+  carrier        String    @db.VarChar(40)
+  trackingNumber String    @map("tracking_number") @db.VarChar(40)
+  note           String    @default("") @db.VarChar(300)
+  shippedAt      DateTime  @default(now()) @map("shipped_at") @db.Timestamptz(3)
+  /// Set when the "your order has shipped" email was queued for the customer (empty = not emailed).
+  emailedAt      DateTime? @map("emailed_at") @db.Timestamptz(3)
+  actorId        String?   @map("actor_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  order ShopOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  actor User?     @relation("ShopShipmentActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, shippedAt(sort: Desc)])
+  @@map("shop_shipments")
 }
