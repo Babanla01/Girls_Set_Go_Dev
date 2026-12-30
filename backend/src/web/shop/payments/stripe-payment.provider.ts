@@ -49,11 +49,18 @@ export class StripePaymentProvider extends PaymentProvider {
   private readonly logger = new Logger('StripePaymentProvider');
   private readonly stripe: Stripe;
   private readonly webhookSecret: string;
+  private readonly testMode: boolean;
 
   constructor(options: StripeProviderOptions) {
     super();
     this.webhookSecret = options.webhookSecret;
+    this.testMode = /_test_/.test(options.secretKey);
     this.stripe = options.client ?? new Stripe(options.secretKey, { maxNetworkRetries: 2, timeout: 20_000, appInfo: { name: 'girls-set-go-shop' } });
+  }
+
+  /** The payment in Stripe's dashboard (the test-mode dashboard while a test key is used). */
+  override dashboardUrl(paymentId: string): string | null {
+    return /^pi_[A-Za-z0-9]+$/.test(paymentId) ? `https://dashboard.stripe.com/${this.testMode ? 'test/' : ''}payments/${paymentId}` : null;
   }
 
   // -------------------------------------------------------------------- pages

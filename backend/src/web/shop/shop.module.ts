@@ -22,10 +22,13 @@ import { CartService } from './checkout/cart.service';
 import { CheckoutService } from './checkout/checkout.service';
 import { CheckoutTokenService } from './checkout/checkout-token.service';
 import { PublicCheckoutController } from './checkout/public-checkout.controller';
+import { AdminFulfilmentController } from './orders/admin-fulfilment.controller';
 import { AdminOrdersController } from './orders/admin-orders.controller';
+import { FulfilmentService } from './orders/fulfilment.service';
 import { OrdersService } from './orders/orders.service';
 import { PaymentsWebhookController } from './orders/payments-webhook.controller';
 import { RefundsService } from './orders/refunds.service';
+import { StatsService } from './orders/stats.service';
 import { WebhookService } from './orders/webhook.service';
 import { DevMockPaymentsController } from './payments/dev-mock-payments.controller';
 import { PaymentProvider } from './payments/payment-provider';
@@ -46,6 +49,7 @@ import { StockService } from './stock.service';
     AdminProductsController,
     AdminCategoriesController,
     AdminOrdersController,
+    AdminFulfilmentController,
     DevMockPaymentsController,
   ],
   providers: [
@@ -61,6 +65,8 @@ import { StockService } from './stock.service';
     CheckoutService,
     OrdersService,
     RefundsService,
+    FulfilmentService,
+    StatsService,
     WebhookService,
     { provide: PaymentProvider, useFactory: (config: ConfigService<Env, true>) => createPaymentProvider(config), inject: [ConfigService] },
   ],

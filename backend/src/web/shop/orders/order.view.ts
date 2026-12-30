@@ -4,11 +4,14 @@
  */
 import type { Prisma } from '@prisma/client';
 
+import { trackingUrl } from './carriers';
+
 export const orderDetailInclude = {
   items: { orderBy: { sku: 'asc' as const } },
   events: { orderBy: { createdAt: 'asc' as const }, include: { actor: { select: { id: true, fullName: true } } } },
   refunds: { orderBy: { createdAt: 'asc' as const }, include: { actor: { select: { id: true, fullName: true } } } },
   checkout: { select: { reference: true } },
+  shipments: { orderBy: { shippedAt: 'desc' as const } },
 } satisfies Prisma.ShopOrderInclude;
 
 type DetailRow = Prisma.ShopOrderGetPayload<{ include: typeof orderDetailInclude }>;
@@ -31,8 +34,10 @@ export const toOrderListItem = (row: ListRow) => ({
   needsReview: row.reviewReason !== null,
 });
 
-export function toOrderDetail(row: DetailRow) {
+export function toOrderDetail(row: DetailRow, paymentDashboardUrl: string | null = null) {
   const pending = row.refunds.filter((refund) => refund.status === 'PENDING').reduce((sum, refund) => sum + refund.amountCents, 0);
+  const refundable = Math.max(0, row.totalCents - row.refundedCents - pending);
+  const open = row.paymentStatus !== 'REFUNDED';
   return {
     id: row.id,
     orderNumber: row.orderNumber,
@@ -60,12 +65,30 @@ export function toOrderDetail(row: DetailRow) {
       discountCents: row.discountCents,
       totalCents: row.totalCents,
       refundedCents: row.refundedCents,
-      refundableCents: Math.max(0, row.totalCents - row.refundedCents - pending),
+      refundableCents: refundable,
       currency: row.currency,
     },
     paymentStatus: row.paymentStatus,
     fulfilmentStatus: row.fulfilmentStatus,
-    payment: { provider: row.paymentProvider, reference: row.providerPaymentId },
+    payment: { provider: row.paymentProvider, reference: row.providerPaymentId, dashboardUrl: paymentDashboardUrl },
+    shipments: row.shipments.map((shipment) => ({
+      id: shipment.id,
+      carrier: shipment.carrier,
+      trackingNumber: shipment.trackingNumber,
+      trackingUrl: trackingUrl(shipment.carrier, shipment.trackingNumber),
+      note: shipment.note,
+      shippedAt: shipment.shippedAt,
+      emailedAt: shipment.emailedAt,
+    })),
+    /** What the admin can do next (the server still checks every action again). */
+    actions: {
+      canShip: row.deliveryMethod === 'SHIP' && open && (row.fulfilmentStatus === 'PENDING' || row.fulfilmentStatus === 'RETURNED'),
+      canMarkCollected: row.deliveryMethod === 'COLLECT' && open && row.fulfilmentStatus === 'PENDING',
+      canMarkReturned: row.fulfilmentStatus === 'SHIPPED' || row.fulfilmentStatus === 'COLLECTED',
+      canCorrectShipment: row.fulfilmentStatus === 'SHIPPED' && row.shipments.length > 0,
+      canRefund: refundable > 0 && row.providerPaymentId !== null,
+      canPrintPackingSlip: row.deliveryMethod !== 'NONE',
+    },
     staffNote: row.staffNote,
     reviewReason: row.reviewReason,
     refunds: row.refunds.map((refund) => ({

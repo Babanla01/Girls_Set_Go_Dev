@@ -10,6 +10,7 @@
  *   back-in-stock            "<product> is back in stock" with a link to it (sent once)
  *   order-confirmation       the receipt: order number, items, totals, how it will reach the customer
  *   order-refund             "We have refunded $X for order GSG-1042"
+ *   order-shipped            "Your order has shipped" with the carrier, tracking number and a tracking link
  *
  * HOW IT FITS: the learning portal's email system (src/common/email/email.templates.ts) owns the
  * layout and the HTML escaping; it merges THESE builders into its own list (one line there). A
@@ -152,6 +153,22 @@ export const WEB_EMAIL_BUILDERS: Record<string, Builder> = {
       greeting: line(p.firstName, 60) ? `Hello ${line(p.firstName, 60)},` : 'Hello,',
       paragraphs: [`Thank you for your order. Your order number is ${orderNumber}.`, ...items, ...totals, delivery],
       footer: 'Please keep this email as your receipt.',
+    };
+  },
+
+  'order-shipped': (p) => {
+    const orderNumber = line(p.orderNumber, 20);
+    const carrier = line(p.carrier, 40);
+    const trackingNumber = line(p.trackingNumber, 40);
+    if (!orderNumber || !carrier || !trackingNumber) return null;
+
+    const trackUrl = url(p.trackingUrl);
+    return {
+      subject: `Your Girls Set Go order ${orderNumber} has shipped`,
+      greeting: line(p.firstName, 60) ? `Hello ${line(p.firstName, 60)},` : 'Hello,',
+      paragraphs: [`Good news: your order ${orderNumber} is on its way.`, `Carrier: ${carrier}`, `Tracking number: ${trackingNumber}`, 'Delivery usually takes a few days, depending on the carrier.'],
+      ...(trackUrl ? { action: { label: 'Track your package', url: trackUrl } } : {}),
+      footer: 'If anything looks wrong when it arrives, just reply to this email.',
     };
   },
 

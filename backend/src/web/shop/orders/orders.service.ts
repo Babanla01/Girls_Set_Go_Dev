@@ -29,7 +29,7 @@ import { SettingsService } from '../../../platform/settings/settings.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { lockProducts } from '../checkout/checkout-holds';
 import { formatCents } from '../money';
-import type { CheckoutState } from '../payments/payment-provider';
+import { CheckoutState, PaymentProvider } from '../payments/payment-provider';
 import type { ListCheckoutsQuery, ListOrdersQuery } from './dto/list-orders.query';
 import { orderDetailInclude, toCheckoutListItem, toOrderDetail, toOrderListItem } from './order.view';
 
@@ -61,6 +61,7 @@ export class OrdersService {
     private readonly outbox: OutboxService,
     private readonly notifications: NotificationsService,
     private readonly settings: SettingsService,
+    private readonly payments: PaymentProvider,
   ) {}
 
   // ------------------------------------------------------------------ creation
@@ -273,7 +274,7 @@ export class OrdersService {
   async getOne(id: string) {
     const order = await this.prisma.shopOrder.findUnique({ where: { id }, include: orderDetailInclude });
     if (!order) throw new NotFoundException('Order not found.');
-    return { order: toOrderDetail(order) };
+    return { order: toOrderDetail(order, order.providerPaymentId ? this.payments.dashboardUrl(order.providerPaymentId) : null) };
   }
 
   /** Checkouts that did not become orders (and ones still waiting), so support can see "No order" with the reason. */

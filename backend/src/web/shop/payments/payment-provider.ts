@@ -129,6 +129,11 @@ export abstract class PaymentProvider {
   abstract refund(request: RefundRequest): Promise<RefundResult>;
   /** Verifies the signature against the ORIGINAL request bytes. Throws InvalidWebhookError if it is not genuine. */
   abstract parseWebhook(rawBody: Buffer, headers: WebhookHeaders): PaymentEvent;
+
+  /** A link to this payment in the provider's own dashboard (for the admin's order page), or null if there is none. */
+  dashboardUrl(_paymentId: string): string | null {
+    return null;
+  }
 }
 
 /** The first value of a header, whatever its capitalisation. */
