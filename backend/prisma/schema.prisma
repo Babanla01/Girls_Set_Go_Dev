@@ -370,6 +370,21 @@ enum ShopWebhookStatus {
   REVIEW
 }
 
+/// (WEB) What a promo code does: a percentage off the items, a fixed amount off the items, or no shipping charge.
+enum ShopPromoKind {
+  PERCENT
+  FIXED
+  FREE_SHIPPING
+}
+
+/// (WEB) One use of a promo code. HELD = reserved while the customer pays; USED = an order was made with it;
+/// RELEASED = the payment did not happen, so the use was given back.
+enum ShopPromoRedemptionStatus {
+  HELD
+  USED
+  RELEASED
+}
+
 // -------------------------------------------------------------------- models
 
 /// Every person who can sign in: students, instructors and admins.
@@ -435,6 +450,7 @@ model User {
   shopOrderEventsMade         ShopOrderEvent[]        @relation("ShopOrderEventActor")
   shopRefundsMade             ShopRefund[]            @relation("ShopRefundActor")
   shopShipmentsMade           ShopShipment[]          @relation("ShopShipmentActor")
+  shopPromoCodesMade          ShopPromoCode[]         @relation("ShopPromoCodeCreator")
   // --- end relations: WEB ---
 
   @@index([role, status])
@@ -1639,7 +1655,8 @@ model ShopCategory {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  products ShopProduct[]
+  products     ShopProduct[]
+  promoScopes  ShopPromoCodeCategory[]
 
   @@map("shop_categories")
 }
@@ -1705,6 +1722,7 @@ model ShopProduct {
   alerts     ShopStockAlert[]
   checkoutItems ShopCheckoutItem[]
   orderItems    ShopOrderItem[]
+  promoScopes   ShopPromoCodeProduct[]
 
   @@index([status, categoryId])
   @@index([status, isFeatured, displayOrder])
@@ -1818,6 +1836,11 @@ model ShopCheckout {
   /// Kept in the structure for later; 0 until sales tax is switched on.
   taxCents          Int                @default(0) @map("tax_cents")
   discountCents     Int                @default(0) @map("discount_cents")
+  /// The promo code used (a copy of its text is kept too, so the record survives any later change to the code).
+  promoCodeId       String?            @map("promo_code_id") @db.Uuid
+  promoCode         String?            @map("promo_code") @db.VarChar(30)
+  /// Shipping waived by a free-shipping code (shippingCents is already net of it).
+  shippingWaivedCents Int              @default(0) @map("shipping_waived_cents")
   totalCents        Int                @map("total_cents")
   currency          String             @default("USD") @db.Char(3)
   /// The stock hold (and the provider's payment page) ends at this time.
@@ -1829,6 +1852,8 @@ model ShopCheckout {
 
   items ShopCheckoutItem[]
   order ShopOrder?
+  promo           ShopPromoCode?        @relation(fields: [promoCodeId], references: [id], onDelete: Restrict)
+  promoRedemption ShopPromoRedemption?
 
   @@index([status, expiresAt])
   @@index([customerEmail, status])
@@ -1885,6 +1910,10 @@ model ShopOrder {
   shippingCents     Int                  @map("shipping_cents")
   taxCents          Int                  @default(0) @map("tax_cents")
   discountCents     Int                  @default(0) @map("discount_cents")
+  /// The promo code used (a copy of its text is kept too) and the shipping it waived.
+  promoCodeId       String?              @map("promo_code_id") @db.Uuid
+  promoCode         String?              @map("promo_code") @db.VarChar(30)
+  shippingWaivedCents Int                @default(0) @map("shipping_waived_cents")
   totalCents        Int                  @map("total_cents")
   currency          String               @default("USD") @db.Char(3)
   paymentStatus     ShopPaymentStatus    @default(PAID) @map("payment_status")
@@ -1906,6 +1935,7 @@ model ShopOrder {
   events    ShopOrderEvent[]
   refunds   ShopRefund[]
   shipments ShopShipment[]
+  promo     ShopPromoCode? @relation(fields: [promoCodeId], references: [id], onDelete: Restrict)
 
   @@index([placedAt(sort: Desc)])
   @@index([customerEmail])
@@ -2018,4 +2048,92 @@ model ShopShipment {
 
   @@index([orderId, shippedAt(sort: Desc)])
   @@map("shop_shipments")
+}
+
+/// A promo code an admin created. MONEY IS WHOLE CENTS. The text of a code never changes, and what it does
+/// (kind, percentage, amount) cannot change once anyone has used it, so past orders always make sense.
+/// `restricted` = only the chosen products / categories get the discount (sponsor-a-kit is never discounted).
+model ShopPromoCode {
+  id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// What the customer types. Always upper case; letters, digits, dash and underscore.
+  code             String        @unique @db.VarChar(30)
+  /// A note for the team only ("Summer fair 2027").
+  description      String        @default("") @db.VarChar(200)
+  kind             ShopPromoKind
+  percentOff       Int?          @map("percent_off")
+  amountOffCents   Int?          @map("amount_off_cents")
+  /// The items the code applies to must add up to at least this (empty = no minimum).
+  minSubtotalCents Int?          @map("min_subtotal_cents")
+  startsAt         DateTime?     @map("starts_at") @db.Timestamptz(3)
+  endsAt           DateTime?     @map("ends_at") @db.Timestamptz(3)
+  /// The most times it can be used in total (empty = unlimited). A refund does not give a use back.
+  maxUses          Int?          @map("max_uses")
+  oncePerEmail     Boolean       @default(false) @map("once_per_email")
+  /// false = paused (cannot be used, nothing else changes).
+  active           Boolean       @default(true)
+  restricted       Boolean       @default(false)
+  revision         Int           @default(1)
+  createdById      String?       @map("created_by_id") @db.Uuid
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdBy   User?                   @relation("ShopPromoCodeCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  products    ShopPromoCodeProduct[]
+  categories  ShopPromoCodeCategory[]
+  redemptions ShopPromoRedemption[]
+  checkouts   ShopCheckout[]
+  orders      ShopOrder[]
+
+  @@index([active, endsAt])
+  @@map("shop_promo_codes")
+}
+
+/// A product a restricted code applies to.
+model ShopPromoCodeProduct {
+  promoId   String @map("promo_id") @db.Uuid
+  productId String @map("product_id") @db.Uuid
+
+  promo   ShopPromoCode @relation(fields: [promoId], references: [id], onDelete: Cascade)
+  product ShopProduct   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([promoId, productId])
+  @@index([productId])
+  @@map("shop_promo_code_products")
+}
+
+/// A category a restricted code applies to.
+model ShopPromoCodeCategory {
+  promoId    String @map("promo_id") @db.Uuid
+  categoryId String @map("category_id") @db.Uuid
+
+  promo    ShopPromoCode @relation(fields: [promoId], references: [id], onDelete: Cascade)
+  category ShopCategory  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([promoId, categoryId])
+  @@index([categoryId])
+  @@map("shop_promo_code_categories")
+}
+
+/// One use of a code, tied to one checkout. The DATABASE refuses a use that would break the code's limits
+/// (not active, outside its dates, fully used, already used by this email), taking turns per code, so two people
+/// can never both take the last use. Never deleted. `orderId` is a plain id, set when the order is made.
+model ShopPromoRedemption {
+  id            String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  promoId       String                    @map("promo_id") @db.Uuid
+  checkoutId    String                    @unique @map("checkout_id") @db.Uuid
+  orderId       String?                   @unique @map("order_id") @db.Uuid
+  /// Always lowercase.
+  email         String                    @db.VarChar(254)
+  status        ShopPromoRedemptionStatus @default(HELD)
+  /// What the code saved this customer (the discount, or the shipping it waived).
+  savedCents    Int                       @map("saved_cents")
+  createdAt     DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  promo    ShopPromoCode @relation(fields: [promoId], references: [id], onDelete: Restrict)
+  checkout ShopCheckout  @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
+
+  @@index([promoId, status])
+  @@index([promoId, email])
+  @@map("shop_promo_redemptions")
 }

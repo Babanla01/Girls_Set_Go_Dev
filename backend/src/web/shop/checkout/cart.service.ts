@@ -14,7 +14,8 @@
  *   - shipping: the flat price, free once the items reach the free-shipping amount; none for collection or for
  *     a cart with nothing physical (a sponsorship);
  *   - collecting at an event needs the shop setting on and every physical item marked collectable;
- *   - tax and discounts are 0 for now (the fields are kept for later).
+ *   - tax is 0 for now (the field is kept for later); a promo code may discount the items or waive the shipping
+ *     (the rules are in promo/promo.rules.ts).
  */
 import { Injectable } from '@nestjs/common';
 import { Prisma, ShopDeliveryMethod, ShopProductKind, ShopProductStatus } from '@prisma/client';
@@ -23,6 +24,8 @@ import type { DbClient } from '../../../common/types/db-client';
 import { SettingsService } from '../../../platform/settings/settings.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { publicImageSelect, toPublicImage } from '../../cms/media/media.view';
+import { MIN_ORDER_CENTS, PromoRule, promoLabel } from '../promo/promo.rules';
+import { PromoService } from '../promo/promo.service';
 import { MAX_CART_LINES, MAX_CART_UNITS, MAX_QTY_PER_LINE } from './checkout.constants';
 
 export interface CartRequest {
@@ -39,6 +42,7 @@ export const cartProductSelect = {
   kind: true,
   status: true,
   priceCents: true,
+  categoryId: true,
   trackStock: true,
   stockAvailable: true,
   shipsByPost: true,
@@ -54,7 +58,9 @@ export interface ShopRules {
   collectEnabled: boolean;
 }
 
-export type CartIssueCode = 'UNAVAILABLE' | 'SOLD_OUT' | 'INSUFFICIENT_STOCK' | 'NOT_SHIPPABLE' | 'NOT_COLLECTABLE' | 'COLLECT_UNAVAILABLE' | 'TOO_MANY';
+export type CartIssueCode =
+  | 'UNAVAILABLE' | 'SOLD_OUT' | 'INSUFFICIENT_STOCK' | 'NOT_SHIPPABLE' | 'NOT_COLLECTABLE' | 'COLLECT_UNAVAILABLE' | 'TOO_MANY'
+  | 'PROMO_INVALID' | 'PROMO_NOT_APPLICABLE' | 'PROMO_MINIMUM';
 
 export interface CartIssue {
   code: CartIssueCode;
@@ -78,6 +84,19 @@ export interface PricedLine {
   ok: boolean;
 }
 
+/** What a promo code did to this cart. */
+export interface PromoOutcome {
+  code: string;
+  kind: PromoRule['kind'];
+  label: string;
+  discountCents: number;
+  shippingWaivedCents: number;
+  /** What the code saved in total (the discount, or the shipping it waived). */
+  savedCents: number;
+  /** The discount was reduced so the order stays at $0.50 or more. */
+  capped: boolean;
+}
+
 export interface CartQuote {
   lines: PricedLine[];
   issues: CartIssue[];
@@ -87,6 +106,8 @@ export interface CartQuote {
   shippingCents: number;
   taxCents: number;
   discountCents: number;
+  shippingWaivedCents: number;
+  promo: PromoOutcome | null;
   totalCents: number;
   currency: 'USD';
   freeShipping: { thresholdCents: number | null; remainingCents: number | null };
@@ -94,7 +115,7 @@ export interface CartQuote {
 }
 
 /** Works out a cart from product rows. Pure: the same rows and request always give the same answer. */
-export function priceCart(products: Map<string, CartProduct>, request: CartRequest, rules: ShopRules): CartQuote {
+export function priceCart(products: Map<string, CartProduct>, request: CartRequest, rules: ShopRules, promo: PromoRule | null = null): CartQuote {
   const issues: CartIssue[] = [];
   const lines: PricedLine[] = [];
 
@@ -160,9 +181,46 @@ export function priceCart(products: Map<string, CartProduct>, request: CartReque
 
   const subtotalCents = lines.filter((line) => line.ok).reduce((sum, line) => sum + line.lineTotalCents, 0);
   const free = rules.freeOverCents !== null && subtotalCents >= rules.freeOverCents;
-  const shippingCents = delivery === ShopDeliveryMethod.SHIP && subtotalCents > 0 && !free ? rules.flatShippingCents : 0;
+  const baseShippingCents = delivery === ShopDeliveryMethod.SHIP && subtotalCents > 0 && !free ? rules.flatShippingCents : 0;
   const taxCents = 0;
-  const discountCents = 0;
+  let discountCents = 0;
+  let shippingWaivedCents = 0;
+  let promoOutcome: PromoOutcome | null = null;
+
+  // ---- a promo code (worked out HERE, on the server; a browser only ever sends the code's text)
+  if (promo) {
+    const eligible = lines.filter(
+      (line) =>
+        line.ok &&
+        line.kind === ShopProductKind.PHYSICAL && // sponsor-a-kit is never discounted
+        (!promo.restricted || promo.productIds.has(line.productId) || promo.categoryIds.has(products.get(line.productId)?.categoryId ?? '')),
+    );
+    const eligibleCents = eligible.reduce((sum, line) => sum + line.lineTotalCents, 0);
+    let capped = false;
+
+    if (eligibleCents === 0) {
+      issues.push({ code: 'PROMO_NOT_APPLICABLE', message: promo.restricted ? "This code doesn't apply to anything in your cart." : "This code doesn't apply to the items in your cart." });
+    } else if (promo.minSubtotalCents !== null && eligibleCents < promo.minSubtotalCents) {
+      issues.push({ code: 'PROMO_MINIMUM', message: `This code needs at least $${(promo.minSubtotalCents / 100).toFixed(2)} of qualifying items.` });
+    } else if (promo.kind === 'FREE_SHIPPING') {
+      if (delivery !== ShopDeliveryMethod.SHIP) issues.push({ code: 'PROMO_NOT_APPLICABLE', message: 'Free shipping applies to orders that are posted.' });
+      else if (baseShippingCents === 0) issues.push({ code: 'PROMO_NOT_APPLICABLE', message: 'Your order already ships free.' });
+      else shippingWaivedCents = baseShippingCents;
+    } else {
+      const wanted = promo.kind === 'PERCENT' ? Math.round((eligibleCents * (promo.percentOff ?? 0)) / 100) : Math.min(promo.amountOffCents ?? 0, eligibleCents);
+      // Never below the least a card can be charged.
+      discountCents = Math.min(wanted, Math.max(0, subtotalCents - MIN_ORDER_CENTS));
+      capped = discountCents < wanted;
+      if (discountCents <= 0) {
+        discountCents = 0;
+        issues.push({ code: 'PROMO_NOT_APPLICABLE', message: 'Your order is too small for this code.' });
+      }
+    }
+    if (discountCents > 0 || shippingWaivedCents > 0) {
+      promoOutcome = { code: promo.code, kind: promo.kind, label: promoLabel(promo), discountCents, shippingWaivedCents, savedCents: discountCents + shippingWaivedCents, capped };
+    }
+  }
+  const shippingCents = baseShippingCents - shippingWaivedCents;
 
   return {
     lines,
@@ -173,6 +231,8 @@ export function priceCart(products: Map<string, CartProduct>, request: CartReque
     shippingCents,
     taxCents,
     discountCents,
+    shippingWaivedCents,
+    promo: promoOutcome,
     totalCents: subtotalCents + shippingCents + taxCents - discountCents,
     currency: 'USD',
     freeShipping: {
@@ -189,6 +249,7 @@ export class CartService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
+    private readonly promos: PromoService,
   ) {}
 
   async rules(): Promise<ShopRules> {
@@ -207,10 +268,23 @@ export class CartService {
   }
 
   /** What the customer sees: the priced cart, with anything that needs fixing listed as an issue. */
-  async quote(request: CartRequest) {
+  async quote(request: CartRequest, promoCode?: string | null) {
     const rules = await this.rules();
     const products = await this.loadProducts(request.items.map((item) => item.productId));
-    return toQuoteView(priceCart(products, request, rules));
+
+    let rule: PromoRule | null = null;
+    let problem: { code: 'PROMO_INVALID'; message: string } | null = null;
+    if (promoCode) {
+      const resolved = await this.promos.resolve(promoCode);
+      if ('rule' in resolved) rule = resolved.rule;
+      else problem = resolved.issue;
+    }
+    const quote = priceCart(products, request, rules, rule);
+    if (problem) {
+      quote.issues.push(problem);
+      quote.canCheckout = false;
+    }
+    return toQuoteView(quote);
   }
 }
 
@@ -227,6 +301,7 @@ export const toQuoteView = (quote: CartQuote) => ({
     ok: line.ok,
   })),
   issues: quote.issues,
+  promo: quote.promo,
   delivery: quote.delivery,
   units: quote.units,
   totals: {
@@ -234,6 +309,7 @@ export const toQuoteView = (quote: CartQuote) => ({
     shippingCents: quote.shippingCents,
     taxCents: quote.taxCents,
     discountCents: quote.discountCents,
+    shippingWaivedCents: quote.shippingWaivedCents,
     totalCents: quote.totalCents,
     currency: quote.currency,
     taxNote: 'Sales tax is not charged yet.',

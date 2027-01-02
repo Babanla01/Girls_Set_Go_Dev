@@ -73,6 +73,18 @@ const envSchema = z.object({
   // persistent folder or volume that survives a redeploy, or uploaded files are lost.
   STORAGE_DIR: z.string().min(1).default('./storage'),
 
+  /**
+   * Virus scanning of EVERY upload (students and staff) by ClamAV.
+   *   off       no scanning - development only (the app refuses to start in production with this)
+   *   optional  scan; if the scanner is unreachable, let the file through (with a warning)
+   *   required  scan; if the scanner is unreachable or too slow, refuse the upload
+   */
+  UPLOAD_SCAN_MODE: z.enum(['off', 'optional', 'required']).default('off'),
+  CLAMAV_HOST: z.string().trim().min(1).default('127.0.0.1'),
+  CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
+  /** The most time one scan may take (large videos need longer). */
+  CLAMAV_TIMEOUT_MS: z.coerce.number().int().min(1000).max(600000).default(120000),
+
   // --- Real email sending (all optional: with no SMTP_HOST, emails just stay in
   // the outbox and, in development, their links are printed in the terminal). ---
   SMTP_HOST: optionalText,
@@ -151,6 +163,13 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     if (result.data.SESSION_SECRET === result.data.FILES_SIGNING_SECRET) {
       throw new Error(
         'Invalid environment configuration:\n  - FILES_SIGNING_SECRET: must be different from SESSION_SECRET',
+      );
+    }
+
+    // In production every upload must be scanned, and an unscanned file must never slip through.
+    if (result.data.UPLOAD_SCAN_MODE !== 'required') {
+      throw new Error(
+        'Invalid environment configuration:\n  - UPLOAD_SCAN_MODE: must be "required" in production, so every upload is scanned for viruses',
       );
     }
   }

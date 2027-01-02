@@ -8,7 +8,7 @@
  *   notify-me-confirmation   "You're on the list" with an unsubscribe link
  *   applications-open        "Applications are now open" with an Apply button
  *   back-in-stock            "<product> is back in stock" with a link to it (sent once)
- *   order-confirmation       the receipt: order number, items, totals, how it will reach the customer
+ *   order-confirmation       the receipt: order number, items, totals (with any promo code), how it will reach the customer
  *   order-refund             "We have refunded $X for order GSG-1042"
  *   order-shipped            "Your order has shipped" with the carrier, tracking number and a tracking link
  *
@@ -143,8 +143,11 @@ export const WEB_EMAIL_BUILDERS: Record<string, Builder> = {
           ? `You chose: ${line(p.collectLabel, 120) || 'collection at an event'}. We will be in touch with the details.`
           : 'Thank you for your support. Nothing needs to be posted for this order.';
 
+    const promoCode = line(p.promoCode, 30);
     const totals = [`Subtotal: ${money(p.subtotalCents)}`];
+    if (typeof p.discountCents === 'number' && p.discountCents > 0) totals.push(`Discount${promoCode ? ` (${promoCode})` : ''}: -${money(p.discountCents)}`);
     if (typeof p.shippingCents === 'number' && p.shippingCents > 0) totals.push(`Shipping: ${money(p.shippingCents)}`);
+    else if (typeof p.shippingWaivedCents === 'number' && p.shippingWaivedCents > 0) totals.push(`Shipping: free${promoCode ? ` with ${promoCode}` : ''}`);
     if (typeof p.taxCents === 'number' && p.taxCents > 0) totals.push(`Tax: ${money(p.taxCents)}`);
     totals.push(`Total paid: ${total}`);
 

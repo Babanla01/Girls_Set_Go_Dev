@@ -30,6 +30,7 @@ import { HealthModule } from './health/health.module';
 import { InstructorModule } from './instructor/instructor.module';
 import { LearningModule } from './learning/learning.module';
 import { PlatformModule } from './platform/platform.module';
+import { UploadScanModule } from './common/upload-scan/upload-scan.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProfileModule } from './profile/profile.module';
 import { PublicModule } from './public/public.module';
@@ -113,6 +114,8 @@ import { WebModule } from './web/web.module';
     // Shared building blocks (settings, file storage, signed links) used by BOTH the
     // website side and the learning portal.
     PlatformModule,
+    // Virus scanning of every upload (students and staff).
+    UploadScanModule,
 
     // 6) Feature modules
     AuthModule,

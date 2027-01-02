@@ -32,3 +32,5 @@ export const CHECKOUT_CANCEL_PATH = '/shop/checkout';
 export const START_CHECKOUT_RATE_LIMIT = { limit: 10, ttl: 60 * 60 * 1000 };
 export const CART_RATE_LIMIT = { limit: 120, ttl: 60 * 1000 };
 export const STATUS_RATE_LIMIT = { limit: 90, ttl: 60 * 1000 };
+/** Trying a promo code is limited more tightly than ordinary cart updates, so codes cannot be guessed cheaply. */
+export const PROMO_RATE_LIMIT = { limit: 20, ttl: 60 * 1000 };

@@ -2,7 +2,8 @@
  * shop.module.ts
  * ---------------------------------------------------------------------------
  * The shop: catalog (products, categories, the stock ledger, "back in stock" alerts, settings), cart and checkout,
- * payments (behind a provider-neutral plug: mock now, Stripe, later Paystack), orders, refunds, and the webhook.
+ * promo codes, payments (behind a provider-neutral plug: mock now, Stripe, later Paystack), orders, refunds,
+ * shipping and the webhook.
  *
  * The payment provider is chosen from the environment (PAYMENT_PROVIDER) by payment-provider.factory.ts, which fails
  * CLOSED: the pretend provider can never run in production, and a live Stripe key needs PAYMENTS_GO_LIVE=true.
@@ -22,6 +23,8 @@ import { CartService } from './checkout/cart.service';
 import { CheckoutService } from './checkout/checkout.service';
 import { CheckoutTokenService } from './checkout/checkout-token.service';
 import { PublicCheckoutController } from './checkout/public-checkout.controller';
+import { AdminPromoController } from './promo/admin-promo.controller';
+import { PromoService } from './promo/promo.service';
 import { AdminFulfilmentController } from './orders/admin-fulfilment.controller';
 import { AdminOrdersController } from './orders/admin-orders.controller';
 import { FulfilmentService } from './orders/fulfilment.service';
@@ -50,6 +53,7 @@ import { StockService } from './stock.service';
     AdminCategoriesController,
     AdminOrdersController,
     AdminFulfilmentController,
+    AdminPromoController,
     DevMockPaymentsController,
   ],
   providers: [
@@ -67,6 +71,7 @@ import { StockService } from './stock.service';
     RefundsService,
     FulfilmentService,
     StatsService,
+    PromoService,
     WebhookService,
     { provide: PaymentProvider, useFactory: (config: ConfigService<Env, true>) => createPaymentProvider(config), inject: [ConfigService] },
   ],

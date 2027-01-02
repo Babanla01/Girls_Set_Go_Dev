@@ -34,6 +34,7 @@ import type { AuthenticatedUser, RequestContext } from '../auth/auth.types';
 import { AuditService } from '../common/audit/audit.service';
 import { parseHttpUrl } from '../course-content/block-data';
 import { PrismaService } from '../prisma/prisma.service';
+import { UploadScannerService } from '../common/upload-scan/upload-scanner.service';
 import { StoredFileView, SubmissionFilesService } from './submission-files.service';
 import { MAX_UPLOAD_BYTES } from './uploads/upload.constants';
 import { checkUploads, IncomingFile } from './uploads/upload-checks';
@@ -68,6 +69,7 @@ export class SubmissionsService {
     private readonly published: PublishedCourseService,
     private readonly activity: ActivityService,
     private readonly badges: BadgesService,
+    private readonly scanner: UploadScannerService,
   ) {}
 
   // ------------------------------------------------------------------ submit
@@ -120,6 +122,14 @@ export class SubmissionsService {
       versionCount: existing?._count.versions ?? 0,
     });
     if (!early.allowed) throw new ConflictException(early.reason);
+
+    // 2b) Scan every file for viruses BEFORE anything is written: an infected file is refused and never stored.
+    await this.scanner.assertAllClean(
+      checked.files.map((file) => ({
+        source: { buffer: file.buffer },
+        info: { area: 'submission' as const, userId: user.id, role: user.role, fileName: file.name, sizeBytes: file.buffer.length, sha256: file.sha256 },
+      })),
+    );
 
     // 3) Store the files, then 4) write the records in one transaction.
     const saved: StoredFileView[] = [];

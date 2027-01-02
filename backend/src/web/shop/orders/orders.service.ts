@@ -10,6 +10,7 @@
  *
  * Everything happens in ONE database transaction, so it is all-or-nothing:
  *   - the order, its lines and its history are written (the database refuses an order whose lines do not add up);
+ *   - the promo code used (if any) is recorded on the order and its use becomes USED;
  *   - the held stock becomes a sale in the stock ledger (or, if the hold had already been released because the
  *     customer paid very late, the units are taken from stock if there are any - if not, the order is still
  *     created, flagged "short on stock", and an admin is told);
@@ -28,6 +29,7 @@ import { NotificationsService } from '../../../platform/notifications/notificati
 import { SettingsService } from '../../../platform/settings/settings.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { lockProducts } from '../checkout/checkout-holds';
+import { releaseRedemption, useRedemption } from '../promo/promo-redemptions';
 import { formatCents } from '../money';
 import { CheckoutState, PaymentProvider } from '../payments/payment-provider';
 import type { ListCheckoutsQuery, ListOrdersQuery } from './dto/list-orders.query';
@@ -129,6 +131,9 @@ export class OrdersService {
         shippingCents: checkout.shippingCents,
         taxCents: checkout.taxCents,
         discountCents: checkout.discountCents,
+        promoCodeId: checkout.promoCodeId,
+        promoCode: checkout.promoCode,
+        shippingWaivedCents: checkout.shippingWaivedCents,
         totalCents: checkout.totalCents,
         currency: checkout.currency,
         fulfilmentStatus: checkout.deliveryMethod === ShopDeliveryMethod.NONE ? ShopFulfilmentStatus.NOT_REQUIRED : ShopFulfilmentStatus.PENDING,
@@ -150,6 +155,9 @@ export class OrdersService {
       },
       select: { id: true, orderNumber: true },
     });
+
+    // ---- the promo code: its use is now USED (a payment that arrived after the hold ran out is honoured too)
+    if (checkout.promoCodeId) await useRedemption(tx, checkout.id, order.id);
 
     // ---- the stock
     const shortfalls = await this.sellStock(tx, checkout.items, order, wasOpen);
@@ -180,6 +188,9 @@ export class OrdersService {
           subtotalCents: checkout.subtotalCents,
           shippingCents: checkout.shippingCents,
           taxCents: checkout.taxCents,
+          discountCents: checkout.discountCents,
+          promoCode: checkout.promoCode,
+          shippingWaivedCents: checkout.shippingWaivedCents,
           totalCents: checkout.totalCents,
           delivery: checkout.deliveryMethod,
           collectLabel: checkout.deliveryMethod === ShopDeliveryMethod.COLLECT ? (shop['shop.collect_label'] as string) : null,
@@ -235,6 +246,7 @@ export class OrdersService {
   private async rejectPayment(tx: DbClient, checkoutId: string, reference: string, status: ShopCheckoutStatus): Promise<void> {
     if (status === ShopCheckoutStatus.OPEN) {
       await tx.shopCheckout.update({ where: { id: checkoutId }, data: { status: ShopCheckoutStatus.FAILED, lastFailure: 'A payment was received that did not match. Needs review.' } });
+      await releaseRedemption(tx, checkoutId);
       const items = await tx.shopCheckoutItem.findMany({ where: { checkoutId, held: true }, orderBy: { productId: 'asc' }, select: { productId: true, quantity: true } });
       for (const item of items) {
         await tx.$executeRaw(

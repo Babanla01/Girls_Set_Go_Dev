@@ -16,6 +16,10 @@
  *         were secretly paid (this also repairs a webhook that never arrived). Runs lazily when stock is wanted
  *         and from the scheduled command (npm run shop:expire-checkouts).
  *
+ * A PROMO CODE, if she has one: the server resolves it, works out the discount itself, and takes a use of the code
+ * in the same transaction as the stock hold (the database refuses a use that would break the code's limits). The use
+ * is given back whenever the checkout ends without an order.
+ *
  * Protections: strict rate limit; at most 2 unfinished checkouts per email address; a double click returns the
  * same payment page instead of holding the stock twice; a hidden trap field for robots.
  */
@@ -30,6 +34,9 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { typedTextProblem } from '../../forms/form.constants';
 import { OrdersService } from '../orders/orders.service';
 import { PaymentProvider, PaymentProviderError } from '../payments/payment-provider';
+import { releaseRedemption, takeRedemption, promoRefusal } from '../promo/promo-redemptions';
+import type { PromoRule } from '../promo/promo.rules';
+import { PromoService } from '../promo/promo.service';
 import { UnavailablePaymentProvider } from '../payments/unavailable-payment.provider';
 import { CartQuote, CartRequest, CartService, priceCart } from './cart.service';
 import { CHECKOUT_CANCEL_PATH, CHECKOUT_RETURN_PATH, EXPIRY_GRACE_MINUTES, HOLD_MINUTES, MAX_OPEN_CHECKOUTS_PER_EMAIL } from './checkout.constants';
@@ -52,6 +59,7 @@ export class CheckoutService {
     private readonly payments: PaymentProvider,
     private readonly settings: SettingsService,
     private readonly orders: OrdersService,
+    private readonly promos: PromoService,
     private readonly config: ConfigService<Env, true>,
   ) {}
 
@@ -72,13 +80,19 @@ export class CheckoutService {
     await this.releaseExpiredFor(productIds);
 
     const rules = await this.cart.rules();
-    const quote = priceCart(await this.cart.loadProducts(productIds), request, rules);
+    let promoRule: PromoRule | null = null;
+    if (dto.promoCode) {
+      const resolved = await this.promos.resolve(dto.promoCode, dto.email);
+      if ('issue' in resolved) throw new ConflictException({ message: resolved.issue.message, issues: [resolved.issue], error: 'Conflict', statusCode: 409 });
+      promoRule = resolved.rule;
+    }
+    const quote = priceCart(await this.cart.loadProducts(productIds), request, rules, promoRule);
     if (!quote.canCheckout) throw this.conflict('Some items in your cart need attention.', quote);
 
     const address = this.addressFor(quote.delivery, dto);
     const email = dto.email;
     const cartHash = createHash('sha256')
-      .update(JSON.stringify({ items: [...request.items].sort((a, b) => a.productId.localeCompare(b.productId)), delivery: quote.delivery, total: quote.totalCents, email }))
+      .update(JSON.stringify({ items: [...request.items].sort((a, b) => a.productId.localeCompare(b.productId)), delivery: quote.delivery, total: quote.totalCents, email, promo: promoRule?.code ?? null }))
       .digest('hex');
 
     // A double click: hand back the page that already exists.
@@ -92,7 +106,7 @@ export class CheckoutService {
       throw new ConflictException('You already have a checkout waiting for payment. Please finish it, or wait a few minutes and try again.');
     }
 
-    const checkout = await this.createCheckout(dto, request, rules, quote, address, cartHash);
+    const checkout = await this.createCheckout(dto, request, rules, quote, address, cartHash, promoRule);
 
     try {
       const created = await this.payments.createCheckout({
@@ -103,6 +117,7 @@ export class CheckoutService {
         shippingCents: checkout.shippingCents,
         taxCents: checkout.taxCents,
         discountCents: checkout.discountCents,
+        discountLabel: checkout.promoCode ?? undefined,
         totalCents: checkout.totalCents,
         currency: checkout.currency,
         successUrl: this.returnUrl(CHECKOUT_RETURN_PATH, 'ref', checkout.reference),
@@ -126,8 +141,8 @@ export class CheckoutService {
     }
   }
 
-  /** The locked, all-or-nothing part: hold the stock and save the checkout. */
-  private async createCheckout(dto: StartCheckoutDto, request: CartRequest, rules: Awaited<ReturnType<CartService['rules']>>, quote: CartQuote, address: ReturnType<CheckoutService['addressFor']>, cartHash: string) {
+  /** The locked, all-or-nothing part: hold the stock, save the checkout and take a use of the code. */
+  private async createCheckout(dto: StartCheckoutDto, request: CartRequest, rules: Awaited<ReturnType<CartService['rules']>>, quote: CartQuote, address: ReturnType<CheckoutService['addressFor']>, cartHash: string, promoRule: PromoRule | null) {
     const productIds = request.items.map((item) => item.productId);
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -135,7 +150,7 @@ export class CheckoutService {
         return await this.prisma.$transaction(async (tx) => {
           await lockProducts(tx, productIds);
           // Price AGAIN from the locked rows: this is the number that will be charged.
-          const locked = priceCart(await this.cart.loadProducts(productIds, tx), request, rules);
+          const locked = priceCart(await this.cart.loadProducts(productIds, tx), request, rules, promoRule);
           if (!locked.canCheckout) throw this.conflict('Some items in your cart changed while you were checking out.', locked);
           if (locked.totalCents !== quote.totalCents) throw this.conflict('A price changed while you were checking out. Please review your cart.', locked);
 
@@ -146,7 +161,7 @@ export class CheckoutService {
             throw error;
           }
 
-          return tx.shopCheckout.create({
+          const created = await tx.shopCheckout.create({
             data: {
               reference: this.tokens.newReference(),
               provider: this.payments.name,
@@ -168,6 +183,9 @@ export class CheckoutService {
               shippingCents: locked.shippingCents,
               taxCents: locked.taxCents,
               discountCents: locked.discountCents,
+              promoCodeId: locked.promo && promoRule ? promoRule.id : null,
+              promoCode: locked.promo && promoRule ? promoRule.code : null,
+              shippingWaivedCents: locked.shippingWaivedCents,
               totalCents: locked.totalCents,
               currency: locked.currency,
               expiresAt: new Date(Date.now() + HOLD_MINUTES * MINUTE),
@@ -186,6 +204,16 @@ export class CheckoutService {
             },
             include: { items: { orderBy: { position: 'asc' } } },
           });
+
+          // Take a use of the code (the database refuses it if the code's limits would be broken).
+          if (locked.promo && promoRule) {
+            try {
+              await takeRedemption(tx, { promoId: promoRule.id, checkoutId: created.id, email: dto.email, savedCents: locked.promo.savedCents });
+            } catch (error) {
+              throw promoRefusal(error) ?? error;
+            }
+          }
+          return created;
         });
       } catch (error) {
         // A reference clash is astronomically unlikely, but retrying is free.
@@ -217,9 +245,11 @@ export class CheckoutService {
         shippingCents: checkout.shippingCents,
         taxCents: checkout.taxCents,
         discountCents: checkout.discountCents,
+        shippingWaivedCents: checkout.shippingWaivedCents,
         totalCents: checkout.totalCents,
         currency: checkout.currency,
       },
+      promo: checkout.promoCode ? { code: checkout.promoCode, discountCents: checkout.discountCents, shippingWaivedCents: checkout.shippingWaivedCents } : null,
       // Her own details, so she can correct them and try again. Not shown once the order exists.
       saved:
         checkout.status === 'PAID'
@@ -262,7 +292,7 @@ export class CheckoutService {
 
   // ------------------------------------------------------------------- expiry
 
-  /** Closes one checkout that is still OPEN and puts its stock back. Returns false if it was no longer OPEN. */
+  /** Closes one checkout that is still OPEN, puts its stock back and gives back its use of a promo code. Returns false if it was no longer OPEN. */
   async close(checkoutId: string, to: 'EXPIRED' | 'CANCELLED' | 'FAILED', reason: string | null): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "shop_checkouts" WHERE "id" = ${checkoutId}::uuid FOR UPDATE`);
@@ -272,6 +302,7 @@ export class CheckoutService {
       });
       if (changed.count === 0) return false;
       await releaseHolds(tx, checkoutId);
+      await releaseRedemption(tx, checkoutId);
       return true;
     });
   }

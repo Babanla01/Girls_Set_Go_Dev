@@ -23,6 +23,7 @@ import { AuditService } from '../../../common/audit/audit.service';
 import type { DbClient } from '../../../common/types/db-client';
 import { buildPage, Paginated, toSkipTake } from '../../../common/pagination/pagination';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { UploadScannerService } from '../../../common/upload-scan/upload-scanner.service';
 import { StorageService } from '../../../platform/storage/storage.service';
 import type { ListMediaQuery } from './dto/list-media.query';
 import type { ReplaceMediaDto } from './dto/replace-media.dto';
@@ -51,6 +52,7 @@ export class MediaService {
     private readonly audit: AuditService,
     private readonly storage: StorageService,
     private readonly images: MediaImageService,
+    private readonly scanner: UploadScannerService,
   ) {}
 
   // ------------------------------------------------------------------ upload
@@ -61,6 +63,8 @@ export class MediaService {
       throw new BadRequestException(CONSENT_REQUIRED_MESSAGE);
     }
 
+    // Staff uploads are scanned for viruses too, before the picture is looked at or stored.
+    await this.scanner.assertClean({ buffer: file.buffer }, { area: 'media', userId: admin.id, role: admin.role, fileName: file.originalname, sizeBytes: file.buffer.length, ipAddress: context.ipAddress ?? undefined });
     const image = await this.images.process(file.buffer);
     const slug = slugify(dto.title);
 
@@ -131,6 +135,8 @@ export class MediaService {
       throw new BadRequestException(CONSENT_REQUIRED_MESSAGE);
     }
 
+    // Staff uploads are scanned for viruses too, before the picture is looked at or stored.
+    await this.scanner.assertClean({ buffer: file.buffer }, { area: 'media', userId: admin.id, role: admin.role, fileName: file.originalname, sizeBytes: file.buffer.length, ipAddress: context.ipAddress ?? undefined });
     const image = await this.images.process(file.buffer);
     await this.storage.put(current.key, image.buffer); // same key, new bytes
 

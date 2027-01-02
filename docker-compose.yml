@@ -46,6 +46,32 @@ services:
       timeout: 5s
       retries: 10
 
+  # ---------------------------------------------------------------------------
+  # ClamAV: scans EVERY upload (students and staff) for viruses. The official image keeps its own
+  # virus definitions up to date. It needs about 2 GB of memory and takes a minute or two to be ready
+  # the first time. Check it with:  npm run scan:check   (in backend/)
+  # StreamMaxLength must be at least as large as the biggest upload (videos), or large files are refused.
+  # ---------------------------------------------------------------------------
+  clamav:
+    image: clamav/clamav:stable
+    container_name: gsg_clamav
+    restart: unless-stopped
+    environment:
+      CLAMD_CONF_StreamMaxLength: 600M
+      CLAMD_CONF_MaxFileSize: 600M
+      CLAMD_CONF_MaxScanSize: 600M
+    ports:
+      - '127.0.0.1:3310:3310' # only this computer can talk to the scanner
+    volumes:
+      - gsg_clamav_data:/var/lib/clamav
+    healthcheck:
+      test: ['CMD', '/usr/local/bin/clamdcheck.sh']
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
 volumes:
   gsg_postgres_data:
   gsg_redis_data:
+  gsg_clamav_data:

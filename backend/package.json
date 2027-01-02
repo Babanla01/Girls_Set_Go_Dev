@@ -25,7 +25,8 @@
     "email:send": "npm run build --silent && node dist/cli/send-emails.js",
     "completion:sweep": "npm run build --silent && node dist/cli/run-completion-sweep.js",
     "summary:weekly": "npm run build --silent && node dist/cli/run-weekly-summary.js",
-    "shop:expire-checkouts": "npm run build --silent && node dist/cli/expire-checkouts.js"
+    "shop:expire-checkouts": "npm run build --silent && node dist/cli/expire-checkouts.js",
+    "scan:check": "npm run build --silent && node dist/cli/check-upload-scanner.js"
   },
   "dependencies": {
     "@nest-lab/throttler-storage-redis": "^1.1.0",

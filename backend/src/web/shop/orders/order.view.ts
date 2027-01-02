@@ -68,6 +68,7 @@ export function toOrderDetail(row: DetailRow, paymentDashboardUrl: string | null
       refundableCents: refundable,
       currency: row.currency,
     },
+    promo: row.promoCode ? { code: row.promoCode, discountCents: row.discountCents, shippingWaivedCents: row.shippingWaivedCents } : null,
     paymentStatus: row.paymentStatus,
     fulfilmentStatus: row.fulfilmentStatus,
     payment: { provider: row.paymentProvider, reference: row.providerPaymentId, dashboardUrl: paymentDashboardUrl },

@@ -67,6 +67,8 @@ export interface CreateCheckoutInput {
   shippingCents: number;
   taxCents: number;
   discountCents: number;
+  /** The promo code's text, to name the discount on the payment page. */
+  discountLabel?: string;
   totalCents: number;
   currency: string;
   successUrl: string;

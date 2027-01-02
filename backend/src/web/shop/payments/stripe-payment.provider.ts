@@ -6,6 +6,8 @@
  *  - The customer pays on STRIPE'S OWN page (Checkout): card numbers never touch this server.
  *  - Money is whole cents. The amounts we send are computed by the shop on the server; Stripe is only told
  *    to charge them. Tax is 0 for now (no Stripe Tax); the lines always add up to the total or we refuse to send.
+ *    A promo-code discount is sent as ONE one-time coupon for exactly that amount (used once), so Stripe's page
+ *    shows "Promo CODE" and charges the discounted total.
  *  - Webhooks: the signature is checked with Stripe's library against the ORIGINAL request bytes and the
  *    signing secret from the environment; a message older than 5 minutes is refused (replay protection).
  *  - Every message is tagged: sessions, payment intents and refunds we create carry metadata app=gsg-shop, so
@@ -67,11 +69,18 @@ export class StripePaymentProvider extends PaymentProvider {
 
   async createCheckout(input: CreateCheckoutInput): Promise<CreatedCheckout> {
     assertTotalsAddUp(input);
-    if (input.discountCents > 0) throw new PaymentProviderError('Discounts are not supported yet.');
     const currency = input.currency.toLowerCase();
     const metadata = { app: STRIPE_APP_TAG, checkout_reference: input.reference, checkout_id: input.checkoutId };
 
     try {
+      // A discount is shown on Stripe's page as a one-time coupon for exactly this amount, used once.
+      const coupon =
+        input.discountCents > 0
+          ? await this.stripe.coupons.create(
+              { amount_off: input.discountCents, currency, duration: 'once', max_redemptions: 1, name: (input.discountLabel ? `Promo ${input.discountLabel}` : 'Discount').slice(0, 40), metadata },
+              { idempotencyKey: `${input.idempotencyKey}:coupon` },
+            )
+          : null;
       const session = await this.stripe.checkout.sessions.create(
         {
           mode: 'payment',
@@ -86,6 +95,7 @@ export class StripePaymentProvider extends PaymentProvider {
               ? [{ quantity: 1, price_data: { currency, unit_amount: input.shippingCents, product_data: { name: 'Shipping' } } }]
               : []),
           ],
+          ...(coupon ? { discounts: [{ coupon: coupon.id }] } : {}),
           metadata,
           payment_intent_data: { metadata },
           success_url: input.successUrl,

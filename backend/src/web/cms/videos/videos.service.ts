@@ -35,6 +35,7 @@ import { buildPage, Paginated, toSkipTake } from '../../../common/pagination/pag
 import type { DbClient } from '../../../common/types/db-client';
 import { StorageService } from '../../../platform/storage/storage.service';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { UploadScannerService } from '../../../common/upload-scan/upload-scanner.service';
 import { MediaUsageService } from '../media/media-usage.service';
 import { slugify } from '../media/media.constants';
 import { RevalidationService } from '../pages/revalidation.service';
@@ -82,6 +83,7 @@ export class VideosService {
     private readonly storage: StorageService,
     private readonly usage: MediaUsageService,
     private readonly revalidation: RevalidationService,
+    private readonly scanner: UploadScannerService,
   ) {}
 
   // ------------------------------------------------------------------- create
@@ -341,6 +343,8 @@ export class VideosService {
 
     const upload = await streamToTempFile(req, VIDEO_MAX_BYTES);
     try {
+      // Staff uploads are scanned for viruses too: the file on disk is streamed to the scanner before it is looked at or stored.
+      await this.scanner.assertClean({ path: upload.path }, { area: 'video', userId: admin.id, role: admin.role, fileName: 'the video file', sizeBytes: upload.size, ipAddress: context.ipAddress ?? undefined });
       const info = await readMp4Info(upload.path);
       if (!info) throw new BadRequestException('This is not a readable MP4 or MOV video file.');
       if (info.width < info.height) throw new BadRequestException('The video must be landscape (wider than it is tall).');
